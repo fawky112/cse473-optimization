@@ -21,13 +21,13 @@ HISTORIES = ROOT / 'results' / 'histories'
 PLOTS = {
     'baseline': {
         'training_loss': 'Training loss across epochs. Compare the rate of objective reduction; a low training loss alone does not establish generalization.',
-        'validation_loss': 'Validation cross entropy. SGD has the lowest final baseline loss; Adam and RMSprop finish close to ln(10). The logarithmic axis accommodates large values.',
+        'validation_loss': 'Validation cross entropy. SGD has the lowest final baseline loss; Adam, RMSprop and RAdam finish close to ln(10). The logarithmic axis accommodates large values.',
         'training_accuracy': 'Training accuracy over the full budget; compare with validation accuracy to distinguish fitting from generalization.',
-        'validation_accuracy': 'Four optimizers end above 90%, while Adam and RMSprop end at 10%. Adam initially reaches the target and later collapses.',
+        'validation_accuracy': 'Four optimizers end above 90%, while Adam, RMSprop and RAdam end at 10%. Adam initially reaches the target and later collapses.',
         'gradient_norm': 'Mean global gradient L2 norm by epoch (log scale). Large or vanishing norms are diagnostic indicators, not proof of a causal mechanism.',
         'training_stability': 'Within-epoch batch-loss standard deviation (log scale); this measures loss variability, not gradient variance directly.',
         'best_accuracy': 'Adagrad has the highest baseline peak accuracy (92.88%); Momentum is only 0.06 pp behind.',
-        'final_accuracy': 'Adagrad leads final accuracy (92.84%); Adam and RMSprop finish at chance-level accuracy.',
+        'final_accuracy': 'Adagrad leads final accuracy (92.84%); Adam, RMSprop and RAdam finish at chance-level accuracy.',
         'training_time': 'SGD has the lowest measured baseline training time (46.97 s) with batch size and epoch count matched.',
         'gpu_memory': 'SGD has the lowest allocated baseline memory; Adam has the largest, consistent with its additional optimizer state.'},
     'learning_rate': {
@@ -44,21 +44,23 @@ PLOTS = {
         'best_accuracy': 'Adagrad at BS=32 leads the sweep with 93.26% peak accuracy; the best batch differs by optimizer.',
         'final_accuracy': 'Adagrad at BS=32 also leads final accuracy. RMSprop at BS=32 has a high peak but a lower final value.',
         'validation_loss': 'Loss compares probabilistic fit rather than only the top-1 decision; larger batches may improve loss without maximizing accuracy.',
-        'training_time': 'All six configurations train faster with larger batches under the same epoch budget.',
+        'training_time': 'All seven configurations train faster with larger batches under the same epoch budget.',
         'gpu_memory': 'Allocated memory increases with batch size because more activations are retained per update.',
-        'throughput': 'All six process more images per second as batch size increases; SGD at BS=256 reaches approximately 22,089 images/s.',
+        'throughput': 'All seven process more images per second as batch size increases; SGD at BS=256 reaches approximately 22,089 images/s.',
         'updates_to_target': 'Larger batches require fewer updates per epoch; this is an epoch-end upper bound on updates to the target, not an exact crossing measurement.',
         'convergence_time': 'First-target time is generally lower with larger batches, except when the target requires more epochs (e.g., SGD at BS=256).'},
     'adaptive': {
         'rmsprop_alpha': 'Alpha 0.99 maximizes peak and final accuracy; 0.999 is slower to reach the target but has lower final loss.',
         'adam_beta1': 'Beta1=0.8 produces the highest peak and final accuracy at fixed beta2=0.999.',
-        'adam_beta2': 'Beta2=0.9999 gives the highest peak and final accuracy at fixed beta1=0.9. The two best individual beta values were not tested jointly.'},
+        'adam_beta2': 'Beta2=0.9999 gives the highest peak and final accuracy at fixed beta1=0.9. The two best individual beta values were not tested jointly.',
+        'radam_beta1': 'Beta1=0.8 yields the highest peak at fixed beta2=0.999.',
+        'radam_beta2': 'Beta2=0.99 yields the highest peak at fixed beta1=0.9 and is the selected RAdam configuration.'},
     'epochs': {
         'best_accuracy': 'Best-so-far accuracy is non-decreasing by construction. Momentum and Nesterov show no further peak gains after the 10-epoch budget.',
         'final_accuracy': 'End-of-budget accuracy can fall even when best-so-far accuracy is unchanged; SGD drops to 88.74% at epoch 10.',
-        'training_loss': 'The recorded training loss decreases across sampled budgets for all six selected runs.',
-        'validation_loss': 'All six selected runs have higher final validation loss at 20 than at 5 epochs; Adagrad improves accuracy but worsens cross entropy.',
-        'generalization_gap': 'Training-minus-validation accuracy gap widens between 5 and 20 epochs for all six runs, consistent with overfitting.',
+        'training_loss': 'The recorded training loss decreases across sampled budgets for all seven selected runs.',
+        'validation_loss': 'All seven selected runs have higher final validation loss at 20 than at 5 epochs; Adagrad improves accuracy but worsens cross entropy.',
+        'generalization_gap': 'Training-minus-validation accuracy gap widens between 5 and 20 epochs for all seven runs, consistent with overfitting.',
         'training_time': 'Training cost grows approximately with the epoch budget. Adagrad spends another 44.85 s for only 0.12 pp peak gain from 10 to 20 epochs.'},
     'stability': {
         'best_accuracy_stability': 'Mean peak validation accuracy ± sample SD. Adagrad leads the mean; Momentum has the smallest peak SD.',
@@ -209,7 +211,7 @@ def baseline_detail(stem):
     if not metric:
         return ''
     rows = []
-    for opt in ('sgd','momentum','nesterov','adagrad','rmsprop','adam'):
+    for opt in ('sgd','momentum','nesterov','adagrad','rmsprop','adam','radam'):
         path = HISTORIES / f'baseline_{opt}_lr0.01_bs128_ep20_seed42' / 'history.csv'
         if not path.exists():
             continue
@@ -235,7 +237,7 @@ def confusion_analysis():
     if not REPORTS.exists():
         return 'No classification-report directory was found.'
     parts = []
-    for opt in ('sgd','momentum','nesterov','adagrad','rmsprop','adam'):
+    for opt in ('sgd','momentum','nesterov','adagrad','rmsprop','adam','radam'):
         matrices = sorted(REPORTS.glob(f'{opt}_seed*_confusion.csv'))
         if not matrices:
             continue

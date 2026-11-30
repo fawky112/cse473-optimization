@@ -3,13 +3,13 @@
 **CSE473 — Computational Intelligence | Fall 2026 | Milestone 1 (Phase One)**  
 Faculty of Engineering, Ain Shams University
 
-An experimental study of six gradient-based optimizers on Fashion-MNIST using a custom **Leaky-GELU CNN**. The goal is not simply to maximize accuracy, but to understand the interaction between optimization mathematics, hyperparameters, numerical stability, generalization and computational cost.
+An experimental study of seven gradient-based optimizers on Fashion-MNIST using a custom **Leaky-GELU CNN**. The goal is not simply to maximize accuracy, but to understand the interaction between optimization mathematics, hyperparameters, numerical stability, generalization and computational cost.
 
 | Experimental runs | Completed | Numerical divergence | Test evaluations | Trainable parameters |
 |---:|---:|---:|---:|---:|
-| 66 | 64 | 2 | 18 | 475,434 |
+| 79 | 77 | 2 | 21 | 475,434 |
 
-**Main result:** Adagrad achieved the highest observed mean test accuracy (92.207%, SD 0.318 percentage points). Momentum achieved the lowest mean test loss and the fastest mean training time among the selected configurations. RMSprop had the lowest test accuracy variation across three seeds. Adam provided a competitive accuracy/time compromise. These are empirical findings for the tested configurations, not universal rankings.
+**Main result:** Adagrad achieved the highest observed mean test accuracy (92.207%, SD 0.318 percentage points). Momentum achieved the lowest mean test loss and the fastest mean training time among the selected configurations. RMSprop had the lowest test accuracy variation across three seeds. Adam is selected as the overall accuracy-time compromise; RAdam ranks third in mean test accuracy and does not improve the chosen trade-off. These are empirical findings for the tested configurations, not universal rankings.
 
 ## Contents
 
@@ -29,6 +29,7 @@ An experimental study of six gradient-based optimizers on Fashion-MNIST using a 
 - [14. Multiple-seed stability](#14-multiple-seed-stability)
 - [15. Independent test evaluation](#15-independent-test-evaluation)
 - [16. Final engineering comparison](#16-final-engineering-comparison)
+  - [16.1 Chosen Optimizer and Selection Rationale](#161-chosen-optimizer-and-selection-rationale)
 - [17. Discussion and limitations](#17-discussion-and-limitations)
 - [18. Conclusion](#18-conclusion)
 - [19. Reproducibility](#19-reproducibility)
@@ -41,7 +42,7 @@ The task is supervised multiclass classification of grayscale clothing images. G
 
 $$\min_{\theta}\; \frac{1}{N}\sum_{i=1}^{N}\mathcal{L}(f_{\theta}(x_i),y_i).$$
 
-The study investigates vanilla SGD, SGD with Momentum, Nesterov Accelerated Gradient, Adagrad, RMSprop and Adam. The same network, dataset split, initialization strategy and baseline training conditions are used to isolate optimizer behavior as far as practicable. Additional one-factor sweeps investigate learning rate, momentum, adaptive optimizer coefficients, batch size and epoch budget. Classification metrics, convergence, stability and resource use are compared. This README documents Phase One; the generative-model work of Phase Two is outside its scope.
+The study investigates vanilla SGD, SGD with Momentum, Nesterov Accelerated Gradient, Adagrad, RMSprop, Adam and RAdam. The same network, dataset split, initialization strategy and baseline training conditions are used to isolate optimizer behavior as far as practicable. Additional one-factor sweeps investigate learning rate, momentum, adaptive optimizer coefficients, batch size and epoch budget. Classification metrics, convergence, stability and resource use are compared. This README documents Phase One; the generative-model work of Phase Two is outside its scope.
 
 ## 2. Dataset and preprocessing
 
@@ -250,7 +251,19 @@ $$\theta_{t+1}=\theta_t-\eta\frac{\hat m_t}{\sqrt{\hat v_t}+\epsilon}.$$
 
 Adam combines first-moment smoothing, second-moment scaling and bias correction. It is widely used because it is practical on many noisy, high-dimensional problems, but still requires tuning and is not guaranteed to generalize better. Here $\epsilon=10^{-8}$ and AMSGrad is not enabled.
 
-### 6.7 State and complexity comparison
+### 6.7 RAdam (Rectified Adam)
+
+RAdam retains Adam's first and second moment estimates and corrects the variance of its adaptive learning-rate factor early in training. Let
+
+$$\rho_\infty=\frac{2}{1-\beta_2}-1,\qquad \rho_t=\rho_\infty-\frac{2t\beta_2^t}{1-\beta_2^t}.$$
+
+When $\rho_t>5$, the PyTorch implementation applies
+
+$$r_t=\sqrt{\frac{(\rho_t-4)(\rho_t-2)\rho_\infty}{(\rho_\infty-4)(\rho_\infty-2)\rho_t}},\qquad \theta_{t+1}=\theta_t-\eta r_t\hat m_t\frac{\sqrt{1-\beta_2^t}}{\sqrt{v_t}+\epsilon}.$$
+
+Otherwise it updates using $\theta_{t+1}=\theta_t-\eta\hat m_t$, without adaptive second-moment scaling. This rectification addresses the early-step uncertainty in the variance estimate; it does not guarantee stable training at arbitrary LR. We use `torch.optim.RAdam`, epsilon $10^{-8}$, and zero weight decay. Adam and RAdam both maintain two moment tensors.
+
+### 6.8 State and complexity comparison
 
 | Optimizer | Persistent tensor states per parameter | Scaling | Update complexity |
 |---|---:|---|---|
@@ -260,6 +273,7 @@ Adam combines first-moment smoothing, second-moment scaling and bias correction.
 | Adagrad | 1 | Cumulative squared-gradient scaling | O(P) |
 | RMSprop | 1 | Moving squared-gradient scaling | O(P) |
 | Adam | 2 | First and second moments with bias correction | O(P) |
+| RAdam | 2 | Rectified adaptive scaling | O(P) |
 
 Here $P$ is parameter count. Scalar step counters and temporary buffers are not included in the state count. Real CUDA memory also contains weights, gradients, activations and implementation-dependent temporaries. The adaptive multiplier $\eta/(\sqrt{s_t}+\epsilon)$ (or the appropriate RMSprop/Adam second moment) is not itself the complete update; Adam additionally uses the bias-corrected first moment. This project studies adaptive coefficients and their observed performance, not a directly logged per-weight effective learning-rate trajectory.
 
@@ -267,11 +281,11 @@ Here $P$ is parameter count. Scalar step counters and temporary buffers are not 
 
 | Baseline setting | Value |
 |---|---|
-| Optimizers | All six |
+| Optimizers | All seven |
 | Learning rate | 0.01 |
 | Momentum | 0.9 (Momentum and Nesterov) |
 | RMSprop alpha | 0.99 |
-| Adam betas | (0.9, 0.999) |
+| Adam / RAdam betas | (0.9, 0.999) |
 | Batch size | 128 |
 | Epochs | 20 |
 | Seed | 42 |
@@ -285,16 +299,16 @@ Every training run starts with a fresh model and optimizer. The training engine 
 
 | Experiment | Configurations in analysis | New unique training runs |
 |---|---:|---:|
-| Baseline | 6 | 6 |
-| Learning rate | 24 | 18 |
+| Baseline | 7 | 7 |
+| Learning rate | 28 | 21 |
 | Momentum | 8 | 6 |
-| Batch size | 24 | 18 |
-| Adaptive coefficients | 8 | 6 |
-| Epoch budget | 24 history prefixes | 0 |
-| Stability | 18 | 12 |
-| **Total unique experimental runs** | — | **66** |
+| Batch size | 28 | 21 |
+| Adaptive coefficients | 13 | 10 |
+| Epoch budget | 28 history prefixes | 0 |
+| Stability | 21 | 14 |
+| **Total unique experimental runs** | — | **79** |
 
-Reused baseline/default results are counted once in the total. The pilot and unit tests are separate. 64 experimental runs completed their 20 epochs; two stopped before completing the first epoch due to non-finite statistics.
+Reused baseline/default results are counted once in the total. The pilot and unit tests are separate. 77 experimental runs completed their 20 epochs; two stopped before completing the first epoch due to non-finite statistics.
 
 ### 7.1 Metrics and interpretation
 
@@ -314,7 +328,7 @@ Blank convergence fields mean the threshold was not reached. In a divergent run,
 
 ## 8. Baseline experiment
 
-**Purpose:** compare all six optimizers at the same learning rate, batch size, initialization seed and epoch budget before individual tuning.
+**Purpose:** compare all seven optimizers at the same learning rate, batch size, initialization seed and epoch budget before individual tuning.
 
 | Optimizer | Best val acc (%) | Final val acc (%) | Final val loss | Best epoch | Train time (s) | Peak MiB | First ≥85% epoch | Time to target (s) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -324,8 +338,9 @@ Blank convergence fields mean the threshold was not reached. In a divergent run,
 | Adagrad | 92.88 | 92.84 | 0.3614 | 18 | 49.20 | 119.81 | 1 | 3.82 |
 | RMSprop | 29.35 | 10.00 | 2.3027 | 1 | 48.27 | 119.12 | — | — |
 | Adam | 89.03 | 10.00 | 2.3027 | 3 | 48.91 | 121.62 | 1 | 3.77 |
+| RAdam | 91.27 | 10.00 | 2.3027 | 3 | 48.48 | 121.62 | 1 | 3.62 |
 
-Adagrad leads peak and final accuracy, whereas SGD has the lowest final validation loss, measured training time and allocated memory in this controlled baseline. Adam reaches the 85% threshold and then collapses, demonstrating why first-passage speed should not be interpreted as lasting convergence. RMSprop never reaches the threshold. Both collapse to 10% accuracy, the uniform-chance accuracy level for ten balanced classes, with loss close to $\ln(10)=2.302585$. This is compatible with uninformative predictions; it does not establish the precise prediction distribution or cause. The LR sweep below isolates the effect of reducing the base LR.
+Adagrad leads peak and final accuracy, whereas SGD has the lowest final validation loss, measured training time and allocated memory in this controlled baseline. Adam and RAdam reach the 85% threshold and then collapse, demonstrating why first-passage speed should not be interpreted as lasting convergence. RMSprop never reaches the threshold. All three (Adam, RMSprop and RAdam) collapse to 10% accuracy, the uniform-chance accuracy level for ten balanced classes, with loss close to $\ln(10)=2.302585$. This is compatible with uninformative predictions; it does not establish the precise prediction distribution or cause. The LR sweep below isolates the effect of reducing the base LR.
 
 <!-- BEGIN BASELINE FIGURES -->
 #### Training Loss
@@ -344,6 +359,7 @@ Adagrad leads peak and final accuracy, whereas SGD has the lowest final validati
 | ADAGRAD | 0.52518 | 0.0035664 | 0.0035664 (E20) | 0.52518 (E1) |
 | RMSPROP | 1906.6 | 2.3034 | 2.3032 (E9) | 1906.6 (E1) |
 | ADAM | 0.57733 | 2.3034 | 0.31398 (E3) | 2.3035 (E6) |
+| RADAM | 0.46897 | 2.3034 | 0.23591 (E5) | 5.73 (E10) |
 
 </details>
 
@@ -351,7 +367,7 @@ Adagrad leads peak and final accuracy, whereas SGD has the lowest final validati
 
 ![Validation Loss](results/figures/baseline/validation_loss.png)
 
-*Validation cross entropy. SGD has the lowest final baseline loss; Adam and RMSprop finish close to ln(10). The logarithmic axis accommodates large values.*
+*Validation cross entropy. SGD has the lowest final baseline loss; Adam, RMSprop and RAdam finish close to ln(10). The logarithmic axis accommodates large values.*
 
 <details><summary>Measured curve statistics</summary>
 
@@ -363,6 +379,7 @@ Adagrad leads peak and final accuracy, whereas SGD has the lowest final validati
 | ADAGRAD | 0.29652 | 0.36138 | 0.21549 (E5) | 0.36138 (E20) |
 | RMSPROP | 1.8441 | 2.3027 | 1.8441 (E1) | 2.3063 (E2) |
 | ADAM | 0.36161 | 2.3027 | 0.30603 (E2) | 2.3038 (E9) |
+| RADAM | 0.2882 | 2.3027 | 0.24567 (E3) | 2.3036 (E10) |
 
 </details>
 
@@ -382,6 +399,7 @@ Adagrad leads peak and final accuracy, whereas SGD has the lowest final validati
 | ADAGRAD | 82.004 | 99.996 | 82.004 (E1) | 99.996 (E20) |
 | RMSPROP | 31.036 | 10.002 | 9.764 (E17) | 31.036 (E1) |
 | ADAM | 80.132 | 9.832 | 9.832 (E20) | 88.542 (E3) |
+| RADAM | 83.326 | 9.828 | 9.788 (E11) | 91.438 (E6) |
 
 </details>
 
@@ -389,7 +407,7 @@ Adagrad leads peak and final accuracy, whereas SGD has the lowest final validati
 
 ![Validation Accuracy](results/figures/baseline/validation_accuracy.png)
 
-*Four optimizers end above 90%, while Adam and RMSprop end at 10%. Adam initially reaches the target and later collapses.*
+*Four optimizers end above 90%, while Adam, RMSprop and RAdam end at 10%. Adam and RAdam initially reach the target and later collapse.*
 
 <details><summary>Measured curve statistics</summary>
 
@@ -401,6 +419,7 @@ Adagrad leads peak and final accuracy, whereas SGD has the lowest final validati
 | ADAGRAD | 89.08 | 92.84 | 89.08 (E1) | 92.88 (E18) |
 | RMSPROP | 29.35 | 10 | 10 (E2) | 29.35 (E1) |
 | ADAM | 86.72 | 10 | 10 (E4) | 89.03 (E3) |
+| RADAM | 89.21 | 10 | 10 (E10) | 91.27 (E3) |
 
 </details>
 
@@ -420,6 +439,7 @@ Adagrad leads peak and final accuracy, whereas SGD has the lowest final validati
 | ADAGRAD | 2.1756 | 0.30617 | 0.30617 (E20) | 2.1756 (E1) |
 | RMSPROP | 5862.9 | 0.08328 | 0.080839 (E16) | 5862.9 (E1) |
 | ADAM | 1.9979 | 0.083295 | 0.080856 (E16) | 15.649 (E4) |
+| RADAM | 2.3997 | 0.083298 | 0.080874 (E16) | 239.1 (E10) |
 
 </details>
 
@@ -439,6 +459,7 @@ Adagrad leads peak and final accuracy, whereas SGD has the lowest final validati
 | ADAGRAD | 0.73128 | 0.0016101 | 0.0016101 (E20) | 0.73128 (E1) |
 | RMSPROP | 29842 | 0.0029614 | 0.002656 (E19) | 29842 (E1) |
 | ADAM | 0.74765 | 0.0030082 | 0.0025227 (E19) | 6.5204 (E4) |
+| RADAM | 0.33627 | 0.0030151 | 0.0025312 (E19) | 49.264 (E10) |
 
 </details>
 
@@ -452,7 +473,7 @@ Adagrad leads peak and final accuracy, whereas SGD has the lowest final validati
 
 ![Final Accuracy](results/figures/baseline/final_accuracy.png)
 
-*Adagrad leads final accuracy (92.84%); Adam and RMSprop finish at chance-level accuracy.*
+*Adagrad leads final accuracy (92.84%); Adam, RMSprop and RAdam finish at chance-level accuracy.*
 
 #### Training Time
 
@@ -464,12 +485,12 @@ Adagrad leads peak and final accuracy, whereas SGD has the lowest final validati
 
 ![Gpu Memory](results/figures/baseline/gpu_memory.png)
 
-*SGD has the lowest allocated baseline memory; Adam has the largest, consistent with its additional optimizer state.*
+*SGD has the lowest allocated baseline memory; Adam and RAdam have the largest, consistent with its additional optimizer state.*
 <!-- END BASELINE FIGURES -->
 
 ## 9. Learning-rate investigation
 
-The learning rate is varied across four logarithmically spaced values (three orders of magnitude) while the remaining baseline settings are unchanged. Six existing runs are reused and 18 new runs are executed.
+The learning rate is varied across four logarithmically spaced values (three orders of magnitude) while the remaining baseline settings are unchanged. Seven existing runs are reused and 21 new runs are executed.
 
 | Optimizer | 0.0001 | 0.001 | 0.01 | 0.1 |
 |---|---:|---:|---:|---:|
@@ -479,6 +500,7 @@ The learning rate is varied across four logarithmically spaced values (three ord
 | Adagrad | 86.20 | 91.47 | **92.88** | 67.08 |
 | RMSprop | 92.60 | **92.95** | 29.35 | 10.00 |
 | Adam | 92.49 | **92.95** | 89.03 | 10.00 |
+| RAdam | 92.32 | 92.66 | 91.27 | 10.00 |
 
 *Values are best validation accuracy (%), not final accuracy.*
 
@@ -490,8 +512,11 @@ The learning rate is varied across four logarithmically spaced values (three ord
 | Adagrad | 0.01 | 92.88 | 92.84 | 0.3614 | 18 |
 | RMSprop | 0.001 | 92.95 | 92.18 | 0.4824 | 16 |
 | Adam | 0.001 | 92.95 | 92.12 | 0.4132 | 14 |
+| RAdam | 0.001 | 92.66 | 92.66 | 0.3487 | 20 |
 
 Reducing LR from 0.01 to 0.001 improves RMSprop peak accuracy by 63.60 pp and Adam by 3.92 pp; both recover from 10% final accuracy to over 92%. Momentum and Nesterov diverge at 0.1 before the first epoch completes. SGD succeeds at the same scalar LR because its update rule does not accumulate momentum. Adagrad degrades at 0.1 and RMSprop records a very large final loss (859.052), despite completing the run. At low LR, SGD reaches only 80.52% at 0.0001 in the fixed training budget. The best accuracy LR need not minimize cross entropy: Momentum at 0.001 has final loss 0.2309; Adam at 0.0001 has final accuracy 92.39% and loss 0.2449.
+
+RAdam peaks at 92.66% at LR 0.001, but finishes at 10% with LR 0.01 or 0.1. Rectification does not eliminate the need for LR tuning.
 
 **Stability intuition.** For a simple quadratic $L(w)=w^2$, SGD gives $w_{t+1}=(1-2\eta)w_t$. Stability requires $|1-2\eta|<1$, or $0<\eta<1$ in this example only. A sufficiently large update leads to oscillations of increasing magnitude. For real CNNs the local curvature varies and there is no single global bound from this toy model. The constant-gradient momentum limit scales like $1/(1-\mu)$, explaining a plausible risk when large LR and momentum are combined. Numerical divergence and finite training collapse are distinct failure modes.
 
@@ -500,13 +525,13 @@ Reducing LR from 0.01 to 0.001 improves RMSprop peak accuracy by 63.60 pp and Ad
 
 ![Best Accuracy Vs Lr](results/figures/learning_rate/best_accuracy_vs_lr.png)
 
-*Peak accuracy is LR-sensitive: SGD peaks at 0.1, whereas Adam and RMSprop peak at 0.001 among tested values.*
+*Peak accuracy is LR-sensitive: SGD peaks at 0.1, whereas Adam, RMSprop and RAdam peak at 0.001 among tested values.*
 
 #### Final Accuracy Vs Lr
 
 ![Final Accuracy Vs Lr](results/figures/learning_rate/final_accuracy_vs_lr.png)
 
-*Final accuracy exposes the finite collapse of Adam and RMSprop at 0.01 and 0.1. Missing points correspond to numerical failures.*
+*Final accuracy exposes the finite collapse of Adam, RMSprop and RAdam at 0.01 and 0.1. Missing points correspond to numerical failures.*
 
 #### Validation Loss Vs Lr
 
@@ -585,8 +610,9 @@ $$g_t=\frac{1}{B}\sum_{i=1}^B\nabla_\theta L_i,\qquad U=\left\lceil\frac{50000}{
 | Adagrad | **93.26** | 92.96 | 92.88 | 92.65 |
 | RMSprop | **93.08** | 92.52 | 92.95 | 92.76 |
 | Adam | 92.67 | 92.82 | **92.95** | 92.69 |
+| RAdam | 92.82 | 92.75 | 92.66 | 92.58 |
 
-*Values are best validation accuracy (%). All 24 configurations complete.*
+*Values are best validation accuracy (%). All 28 configurations complete.*
 
 | Optimizer | LR | Best batch in sweep | Peak accuracy (%) | Final accuracy (%) | Train time (s) | Peak MiB |
 |---|---:|---:|---:|---:|---:|---:|
@@ -596,6 +622,7 @@ $$g_t=\frac{1}{B}\sum_{i=1}^B\nabla_\theta L_i,\qquad U=\left\lceil\frac{50000}{
 | Adagrad | 0.01 | 32 | 93.26 | 93.22 | 90.43 | 48.19 |
 | RMSprop | 0.001 | 32 | 93.08 | 91.84 | 90.25 | 48.19 |
 | Adam | 0.001 | 128 | 92.95 | 92.12 | 50.08 | 121.62 |
+| RAdam | 0.001 | 32 | 92.82 | 92.52 | 93.53 | 50.00 |
 
 | Adagrad batch | Train time (s) | Images/s | Peak MiB | Final loss |
 |---:|---:|---:|---:|---:|
@@ -629,7 +656,7 @@ Smaller batches generally produce noisier gradient estimates and more updates pe
 
 ![Training Time](results/figures/batch_size/training_time.png)
 
-*All six configurations train faster with larger batches under the same epoch budget.*
+*All seven configurations train faster with larger batches under the same epoch budget.*
 
 #### Gpu Memory
 
@@ -641,7 +668,7 @@ Smaller batches generally produce noisier gradient estimates and more updates pe
 
 ![Throughput](results/figures/batch_size/throughput.png)
 
-*All six process more images per second as batch size increases; SGD at BS=256 reaches approximately 22,089 images/s.*
+*All seven process more images per second as batch size increases; SGD at BS=256 reaches approximately 22,089 images/s.*
 
 #### Updates To Target
 
@@ -690,6 +717,24 @@ Lower beta1 weights the current gradient more heavily. Beta1 0.8 improves peak a
 
 Beta2 0.9999 has the best peak and final accuracy in its one-factor sweep. The combination beta1=0.8 and beta2=0.9999 was not tested; it would be incorrect to merge the independently selected coefficients and claim a measured performance. The selected Adam configuration is beta1=0.8, beta2=0.999 because that is the best actual tested peak.
 
+### 12.4 RAdam beta1 (beta2 = 0.999)
+
+| beta1 | Peak accuracy (%) | Final accuracy (%) | Final loss | Best epoch |
+|---:|---:|---:|---:|---:|
+| 0.8 | 92.94 | 92.65 | 0.3639 | 9 |
+| 0.9 | 92.66 | 92.66 | 0.3487 | 20 |
+| 0.95 | 92.68 | 91.99 | 0.3642 | 17 |
+
+### 12.5 RAdam beta2 (beta1 = 0.9)
+
+| beta2 | Peak accuracy (%) | Final accuracy (%) | Final loss | Best epoch |
+|---:|---:|---:|---:|---:|
+| 0.99 | 92.99 | 92.45 | 0.4638 | 9 |
+| 0.999 | 92.66 | 92.66 | 0.3487 | 20 |
+| 0.9999 | 92.28 | 91.05 | 0.3716 | 18 |
+
+At fixed beta2=0.999, beta1=0.8 peaks at 92.94%. At fixed beta1=0.9, beta2=0.99 peaks at 92.99%, the best tested RAdam configuration. Combining the two individually best coefficients was not tested.
+
 <!-- BEGIN ADAPTIVE FIGURES -->
 #### Rmsprop Alpha
 
@@ -708,6 +753,18 @@ Beta2 0.9999 has the best peak and final accuracy in its one-factor sweep. The c
 ![Adam Beta2](results/figures/adaptive/adam_beta2.png)
 
 *Beta2=0.9999 gives the highest peak and final accuracy at fixed beta1=0.9. The two best individual beta values were not tested jointly.*
+
+#### Radam Beta1
+
+![Radam Beta1](results/figures/adaptive/radam_beta1.png)
+
+*Beta1=0.8 yields the highest peak at fixed beta2=0.999.*
+
+#### Radam Beta2
+
+![Radam Beta2](results/figures/adaptive/radam_beta2.png)
+
+*Beta2=0.99 yields the highest peak at fixed beta1=0.9 and is the selected RAdam configuration.*
 <!-- END ADAPTIVE FIGURES -->
 
 ## 13. Epoch-budget and overfitting analysis
@@ -722,6 +779,7 @@ The best actually tested configuration for each optimizer is selected by validat
 | Adagrad | 92.58 | 93.14 | 93.21 | 93.26 | 16 |
 | RMSprop | 92.20 | 92.38 | 92.38 | 93.08 | 16 |
 | Adam | 92.55 | 92.94 | 93.07 | 93.07 | 15 |
+| RAdam | 92.96 | 92.99 | 92.99 | 92.99 | 9 |
 
 *Values are best accuracy (%) observed up to each budget. By definition this metric cannot decrease with increasing budget; use final accuracy and loss to study degradation.*
 
@@ -733,6 +791,7 @@ The best actually tested configuration for each optimizer is selected by validat
 | Adagrad | 92.58 | 93.14 | 93.21 | 93.22 | 0.2183 | 0.3728 |
 | RMSprop | 92.09 | 91.54 | 92.29 | 91.84 | 0.2685 | 0.5517 |
 | Adam | 92.55 | 92.45 | 93.07 | 92.65 | 0.2291 | 0.4740 |
+| RAdam | 92.96 | 92.24 | 92.59 | 92.45 | 0.2088 | 0.4638 |
 
 | Adagrad budget | Train acc (%) | Final val acc (%) | Train loss | Val loss | Accuracy gap (pp) | Train time (s) |
 |---:|---:|---:|---:|---:|---:|---:|
@@ -745,7 +804,7 @@ $$G_{acc}=A_{train}-A_{val},\qquad G_{loss}=L_{val}-L_{train}.$$
 
 Training accuracy increases while validation cross entropy rises across these sampled budgets. The widening gap is consistent with overfitting, including increasingly confident incorrect predictions. Cross entropy penalizes low probability assigned to the correct class: $-\ln(0.01)\approx4.605$, even though the corresponding incorrect prediction counts as only one accuracy error. The training metrics are accumulated during weight updates; the generalization gap is consequently approximate, not a same-checkpoint train-vs-validation measurement.
 
-Adagrad gains only 0.12 pp in best accuracy from 10 to 20 epochs while spending another 44.85 s. Momentum and Nesterov reach their best measured checkpoints by epochs 7 and 6. Adam peaks at 15. These findings demonstrate diminishing returns and the practical value of checkpoint selection. The experiment does not implement early stopping; it assesses what a smaller budget would have recorded under the same policy.
+Adagrad gains only 0.12 pp in best accuracy from 10 to 20 epochs while spending another 44.85 s. Momentum and Nesterov reach their best measured checkpoints by epochs 7 and 6. Adam peaks at 15. RAdam peaks at epoch 9; its validation loss rises from 0.2088 at epoch 5 to 0.4638 at epoch 20 despite lower training loss. These findings demonstrate diminishing returns and the practical value of checkpoint selection. The experiment does not implement early stopping; it assesses what a smaller budget would have recorded under the same policy.
 
 <!-- BEGIN EPOCHS FIGURES -->
 #### Best Accuracy
@@ -764,19 +823,19 @@ Adagrad gains only 0.12 pp in best accuracy from 10 to 20 epochs while spending 
 
 ![Training Loss](results/figures/epochs/training_loss.png)
 
-*The recorded training loss decreases across sampled budgets for all six selected runs.*
+*The recorded training loss decreases across sampled budgets for all seven selected runs.*
 
 #### Validation Loss
 
 ![Validation Loss](results/figures/epochs/validation_loss.png)
 
-*All six selected runs have higher final validation loss at 20 than at 5 epochs; Adagrad improves accuracy but worsens cross entropy.*
+*All seven selected runs have higher final validation loss at 20 than at 5 epochs; Adagrad improves accuracy but worsens cross entropy.*
 
 #### Generalization Gap
 
 ![Generalization Gap](results/figures/epochs/generalization_gap.png)
 
-*Training-minus-validation accuracy gap widens between 5 and 20 epochs for all six runs, consistent with overfitting.*
+*Training-minus-validation accuracy gap widens between 5 and 20 epochs for all seven runs, consistent with overfitting.*
 
 #### Training Time
 
@@ -787,7 +846,7 @@ Adagrad gains only 0.12 pp in best accuracy from 10 to 20 epochs while spending 
 
 ## 14. Multiple-seed stability
 
-The best actually tested configuration for each optimizer is held fixed and repeated for seeds 42, 123 and 2026. Initialization and training shuffle vary, while the dataset split and normalization remain fixed. Six seed-42 runs are reused and twelve runs are new.
+The best actually tested configuration for each optimizer is held fixed and repeated for seeds 42, 123 and 2026. Initialization and training shuffle vary, while the dataset split and normalization remain fixed. Seven seed-42 runs are reused and fourteen runs are new.
 
 | Optimizer | LR | Batch size | Optimizer-specific parameters | Best validation accuracy at seed 42 (%) |
 |---|---:|---:|---|---:|
@@ -797,6 +856,7 @@ The best actually tested configuration for each optimizer is held fixed and repe
 | Adagrad | 0.01 | 32 | — | 93.26 |
 | RMSprop | 0.001 | 32 | Alpha=0.99 | 93.08 |
 | Adam | 0.001 | 128 | Betas=(0.8, 0.999) | 93.07 |
+| RAdam | 0.001 | 128 | Betas=(0.9, 0.99) | 92.99 |
 
 The mean and sample standard deviation are
 
@@ -807,6 +867,7 @@ $$\bar A=\frac{1}{n}\sum_{i=1}^{n} A_i,\qquad s_A=\sqrt{\frac{\sum_{i=1}^{n}(A_i
 | Adagrad | **93.080** | 0.180 | 92.90 / 93.26 | **93.047** | **0.162** | 0.3608 | **92.990** |
 | RMSprop | 92.943 | 0.131 | 92.82 / 93.08 | 92.220 | 0.335 | 0.5242 | 92.875 |
 | Adam | 92.837 | 0.329 | 92.46 / 93.07 | 92.487 | 0.429 | 0.4280 | 92.720 |
+| RAdam | 92.903 | 0.177 | 92.70 / 93.02 | 92.610 | 0.212 | 0.4670 | 92.860 |
 | Nesterov | 92.817 | 0.117 | 92.73 / 92.95 | 92.430 | 0.451 | 0.3955 | 92.840 |
 | Momentum | 92.753 | **0.080** | 92.67 / 92.83 | 92.087 | 0.387 | 0.4207 | 92.715 |
 | SGD | 92.377 | 0.296 | 92.07 / 92.66 | 91.863 | 0.693 | 0.4107 | 92.235 |
@@ -816,11 +877,12 @@ $$\bar A=\frac{1}{n}\sum_{i=1}^{n} A_i,\qquad s_A=\sqrt{\frac{\sum_{i=1}^{n}(A_i
 | Adagrad | 3 / 3 | 3 | 90.92 ± 0.98 | 48.19 | 6.13 |
 | RMSprop | 3 / 3 | 3 | 89.23 ± 0.95 | 48.19 | 5.88 |
 | Adam | 3 / 3 | 3 | 49.88 ± 0.22 | 121.62 | 3.78 |
+| RAdam | 3 / 3 | 3 | 50.55 ± 0.14 | 121.62 | 3.81 |
 | Nesterov | 3 / 3 | 3 | 54.83 ± 0.14 | 71.33 | 4.08 |
 | Momentum | 3 / 3 | 3 | **48.48 ± 0.56** | 119.12 | **3.71** |
 | SGD | 3 / 3 | 3 | 54.33 ± 0.23 | 69.61 | 5.02 |
 
-All 18 selected runs complete and reach the target at least once. Adagrad has the highest mean peak/final accuracy and the smallest final-accuracy SD. Momentum has the smallest peak-accuracy SD. RMSprop is also competitive, but its higher final loss and lower final accuracy suggest that peak accuracy alone is insufficient to characterize its behavior. Adam has the largest peak-accuracy SD in this comparison. Adagrad remains first when seed 42 is excluded (92.990% versus RMSprop's 92.875%). Because seed 42 was used for tuning, the new-seeds-only mean is a useful additional check; three seeds do not establish statistical significance.
+All 21 selected runs complete and reach the target at least once. Adagrad has the highest mean peak/final accuracy and the smallest final-accuracy SD. Momentum has the smallest peak-accuracy SD. RMSprop is also competitive, but its higher final loss and lower final accuracy suggest that peak accuracy alone is insufficient to characterize its behavior. Adam has the largest peak-accuracy SD in this comparison. Adagrad remains first when seed 42 is excluded (92.990% versus RMSprop's 92.875%). Because seed 42 was used for tuning, the new-seeds-only mean is a useful additional check; three seeds do not establish statistical significance.
 
 <!-- BEGIN STABILITY FIGURES -->
 #### Best Accuracy Stability
@@ -844,7 +906,7 @@ All 18 selected runs complete and reach the target at least once. Adagrad has th
 
 ## 15. Independent test evaluation
 
-The official 10,000-image test set is evaluated only after hyperparameter selection. The best validation checkpoint of each of the 18 selected training runs is loaded, and all models use test batch size 128, no shuffling and inference mode. No test-set-driven retraining or tuning is performed.
+The official 10,000-image test set is evaluated only after hyperparameter selection. The best validation checkpoint of each of the 21 selected training runs is loaded, and all models use test batch size 128, no shuffling and inference mode. No test-set-driven retraining or tuning is performed.
 
 ### 15.1 Classification metrics
 
@@ -860,6 +922,7 @@ Macro precision and recall are averages of their respective per-class metrics; m
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | Adagrad | 3 | **92.207** | 0.318 | 0.3516 | **0.9219** | **0.9221** | **0.9219** | 0.00314 |
 | Adam | 3 | 91.993 | 0.337 | 0.3225 | 0.9200 | 0.9199 | 0.9196 | 0.00351 |
+| RAdam | 3 | 91.857 | 0.371 | 0.3415 | 0.9192 | 0.9186 | 0.9187 | 0.00353 |
 | RMSprop | 3 | 91.797 | **0.049** | 0.4979 | 0.9180 | 0.9180 | 0.9177 | **0.00059** |
 | Nesterov | 3 | 91.793 | 0.307 | 0.3755 | 0.9182 | 0.9179 | 0.9179 | 0.00282 |
 | Momentum | 3 | 91.470 | 0.070 | **0.2797** | 0.9153 | 0.9147 | 0.9147 | 0.00125 |
@@ -867,18 +930,19 @@ Macro precision and recall are averages of their respective per-class metrics; m
 
 | Optimizer | Mean peak validation acc (%) | Mean test acc (%) | Validation minus test (pp) | Test evaluation time (s) | Mean ms/image |
 |---|---:|---:|---:|---:|---:|
-| Adagrad | 93.080 | 92.207 | 0.873 | 0.412 | 0.04117 |
-| Adam | 92.837 | 91.993 | 0.843 | 0.325 | 0.03250 |
-| RMSprop | 92.943 | 91.797 | 1.147 | 0.322 | 0.03224 |
-| Nesterov | 92.817 | 91.793 | 1.023 | 0.322 | 0.03219 |
-| Momentum | 92.753 | 91.470 | 1.283 | 0.326 | 0.03259 |
-| SGD | 92.377 | 91.373 | 1.003 | 0.328 | 0.03280 |
+| Adagrad | 93.080 | 92.207 | 0.873 | 0.420 | 0.04197 |
+| Adam | 92.837 | 91.993 | 0.843 | 0.310 | 0.03101 |
+| RAdam | 92.903 | 91.857 | 1.047 | 0.324 | 0.03244 |
+| RMSprop | 92.943 | 91.797 | 1.147 | 0.315 | 0.03151 |
+| Nesterov | 92.817 | 91.793 | 1.023 | 0.311 | 0.03107 |
+| Momentum | 92.753 | 91.470 | 1.283 | 0.308 | 0.03083 |
+| SGD | 92.377 | 91.373 | 1.003 | 0.322 | 0.03215 |
 
-The validation-test gap is expected in part because checkpoint and hyperparameter selection favor validation performance. A test-set difference can also reflect sampling differences. Adagrad retains the highest observed mean accuracy and macro F1. Momentum achieves the lowest cross entropy despite lower top-1 accuracy. RMSprop has the lowest seed-to-seed test accuracy SD but the highest mean test loss. All six models share the same inference architecture, so the measured evaluation-time differences should not be interpreted as intrinsic differences in optimizer inference complexity. Timings include data loading, transfers, loss computation and predictions; they are not pure forward-pass latency, and the first run can include startup overhead.
+The validation-test gap is expected in part because checkpoint and hyperparameter selection favor validation performance. A test-set difference can also reflect sampling differences. Adagrad retains the highest observed mean accuracy and macro F1. Momentum achieves the lowest cross entropy despite lower top-1 accuracy. RMSprop has the lowest seed-to-seed test accuracy SD but the highest mean test loss. All seven optimizer configurations share the same inference architecture, so the measured evaluation-time differences should not be interpreted as intrinsic differences in optimizer inference complexity. Timings include data loading, transfers, loss computation and predictions; they are not pure forward-pass latency, and the first run can include startup overhead.
 
 ### 15.3 Confusion matrices and class-level analysis
 
-All 18 confusion matrices are displayed below (three seeds for each optimizer). Inspect the diagonal for correct classification, off-diagonal counts for systematic mistakes, and per-class precision, recall and F1 for class-level performance. The aggregate values above do not identify the most confused class pair. The appendix generator reads the actual confusion-matrix CSVs and produces a class-level analysis across the three evaluated seeds, rather than guessing from the dataset category names.
+All 21 confusion matrices are displayed below (three seeds for each optimizer). Inspect the diagonal for correct classification, off-diagonal counts for systematic mistakes, and per-class precision, recall and F1 for class-level performance. The aggregate values above do not identify the most confused class pair. The analysis below reads the actual confusion-matrix CSVs and produces a class-level analysis across the three evaluated seeds, rather than guessing from the dataset category names.
 
 <!-- BEGIN CONFUSION ANALYSIS -->
 The following counts sum predictions across independently trained seeds on the **same** test images; they do not represent additional unique test samples. Pooled recall is calculated from the summed counts.
@@ -1044,6 +1108,33 @@ The following counts sum predictions across independently trained seeds on the *
 | Coat | Shirt | 144 |
 
 </details>
+
+**RADAM (3 seeds):** Highest pooled recall: Trouser (98.70%); lowest: Shirt (77.03%). Most frequent directed error: Shirt → T-shirt/top (314 predictions across seeds).
+
+<details><summary>All class recalls and top five directed confusions</summary>
+
+| Class | Correct | Total predictions for true class | Pooled recall |
+| --- | --- | --- | --- |
+| T-shirt/top | 2618 | 3000 | 87.27% |
+| Trouser | 2961 | 3000 | 98.70% |
+| Pullover | 2595 | 3000 | 86.50% |
+| Dress | 2770 | 3000 | 92.33% |
+| Coat | 2620 | 3000 | 87.33% |
+| Sandal | 2921 | 3000 | 97.37% |
+| Shirt | 2311 | 3000 | 77.03% |
+| Sneaker | 2937 | 3000 | 97.90% |
+| Bag | 2944 | 3000 | 98.13% |
+| Ankle boot | 2880 | 3000 | 96.00% |
+
+| True class | Predicted class | Count |
+| --- | --- | --- |
+| Shirt | T-shirt/top | 314 |
+| T-shirt/top | Shirt | 271 |
+| Pullover | Shirt | 197 |
+| Coat | Shirt | 171 |
+| Shirt | Coat | 154 |
+
+</details>
 <!-- END CONFUSION ANALYSIS -->
 
 <!-- BEGIN EVALUATION FIGURES -->
@@ -1119,6 +1210,24 @@ The following counts sum predictions across independently trained seeds on the *
 
 *Test accuracy: 92.04%. Lowest class recall: Shirt (75.90%). Most frequent directed error: Shirt → T-shirt/top (112 images). [Numerical matrix](results/classification_reports/nesterov_seed42_confusion.csv).*
 
+#### Radam Seed123 Confusion
+
+![Radam Seed123 Confusion](results/figures/evaluation/radam_seed123_confusion.png)
+
+*Test accuracy: 92.21%. Lowest class recall: Shirt (76.90%). Most frequent directed error: Shirt → T-shirt/top (98 images). [Numerical matrix](results/classification_reports/radam_seed123_confusion.csv).*
+
+#### Radam Seed2026 Confusion
+
+![Radam Seed2026 Confusion](results/figures/evaluation/radam_seed2026_confusion.png)
+
+*Test accuracy: 91.47%. Lowest class recall: Shirt (76.60%). Most frequent directed error: Shirt → T-shirt/top (106 images). [Numerical matrix](results/classification_reports/radam_seed2026_confusion.csv).*
+
+#### Radam Seed42 Confusion
+
+![Radam Seed42 Confusion](results/figures/evaluation/radam_seed42_confusion.png)
+
+*Test accuracy: 91.89%. Lowest class recall: Shirt (77.60%). Most frequent directed error: Shirt → T-shirt/top (110 images). [Numerical matrix](results/classification_reports/radam_seed42_confusion.csv).*
+
 #### Rmsprop Seed123 Confusion
 
 ![Rmsprop Seed123 Confusion](results/figures/evaluation/rmsprop_seed123_confusion.png)
@@ -1162,6 +1271,7 @@ The following counts sum predictions across independently trained seeds on the *
 |---|---:|---:|---:|---:|---:|---:|
 | Adagrad | **93.080** | **92.207** | 0.3516 | 90.92 | **48.19** | 0.318 |
 | Adam | 92.837 | 91.993 | 0.3225 | 49.88 | 121.62 | 0.337 |
+| RAdam | 92.903 | 91.857 | 0.3415 | 50.55 | 121.62 | 0.371 |
 | RMSprop | 92.943 | 91.797 | 0.4979 | 89.23 | **48.19** | **0.049** |
 | Nesterov | 92.817 | 91.793 | 0.3755 | 54.83 | 71.33 | 0.307 |
 | Momentum | 92.753 | 91.470 | **0.2797** | **48.48** | 119.12 | 0.070 |
@@ -1235,21 +1345,64 @@ The tuned configurations have different batch sizes; the measured costs compare 
 *Momentum has the shortest mean time to the first recorded 85% validation accuracy among the selected configurations.*
 <!-- END FINAL FIGURES -->
 
+### 16.1 Chosen Optimizer and Selection Rationale
+
+**Adam (Adaptive Moment Estimation)** is the selected overall optimizer for this project, prioritizing accuracy, convergence and computational cost rather than peak accuracy alone.
+
+| Hyperparameter | Selected value |
+|---|---|
+| Learning rate | 0.001 |
+| Batch size | 128 |
+| Beta1 / Beta2 | 0.8 / 0.999 |
+| Training budget | 20 epochs |
+| Seeds | 42, 123, 2026 |
+
+Measured trade-offs across three seeds:
+
+| Metric | Adam | RAdam | Adagrad | Momentum |
+|---|---:|---:|---:|---:|
+| Mean best validation accuracy (%) | 92.837 | 92.903 | 93.080 | 92.753 |
+| Mean test accuracy (%) | 91.993 | 91.857 | 92.207 | 91.470 |
+| Macro F1 | 0.9196 | 0.9187 | 0.9219 | 0.9147 |
+| Mean test loss | 0.3225 | 0.3415 | 0.3516 | 0.2797 |
+| Mean training time (s) | 49.88 | 50.55 | 90.92 | 48.48 |
+| Mean time to 85% (s) | 3.78 | 3.81 | 6.13 | 3.71 |
+| Mean peak allocated memory (MiB) | 121.62 | 121.62 | 48.19 | 119.12 |
+| Test accuracy SD (pp) | 0.337 | 0.371 | 0.318 | 0.070 |
+
+**Why Adam was chosen:** Compared with Adagrad, Adam sacrifices only 0.213 percentage points of mean test accuracy while reducing measured training time by approximately 45%, with lower test cross entropy. Compared with Momentum, it gains 0.523 pp test accuracy for 1.40 s additional training time. Relative to RAdam, Adam has 0.137 pp higher test accuracy, lower loss, slightly higher F1, lower time and smaller test SD, with equal measured GPU allocation. RAdam has a slightly higher mean peak validation accuracy (92.903% versus 92.837%), so this comparison does not establish universal superiority. Adam's moment averaging, adaptive scaling and bias correction make it a practical choice. Its baseline LR 0.01 still collapsed, so tuning is essential.
+
+**Limitations:** Adam and RAdam use different selected betas, and Adagrad uses a smaller batch. Three seeds yield descriptive differences, not statistical significance. These final test results document the observed trade-off; further tuning must use validation rather than the test set.
+
 ## 17. Discussion and limitations
 
 ### 17.1 Answers to the required comparison questions
 
-**Why does vanilla SGD converge differently from adaptive methods?** SGD applies the same scalar LR to every parameter coordinate, making it sensitive to differences in gradient scales and curvature. Adagrad, RMSprop and Adam rescale individual coordinates using gradient history. At baseline LR=0.01, SGD is effective while Adam and RMSprop collapse; at LR=0.001, the latter two achieve 92.95% peak accuracy. Adaptation changes the appropriate base LR rather than removing the need for tuning.
+#### Q1. Why does vanilla SGD converge differently from adaptive methods?
 
-**How does momentum improve optimization?** Momentum carries information from earlier gradients, accelerating directions that persist and potentially reducing oscillation in directions where gradients alternate. In the controlled baseline, Momentum and Nesterov reach the 85% threshold at epoch 1 versus epoch 2 for SGD. At LR=0.1 they diverge, and at momentum=0.99 their final accuracy degrades. Momentum is useful only when its accumulation is compatible with LR and the loss landscape.
+Vanilla SGD applies the current mini-batch gradient using a common scalar learning rate: $\theta_{t+1}=\theta_t-\eta g_t$. It does not store previous gradients. In a poorly scaled loss landscape, a single step size must balance progress along low-curvature directions against stability along high-curvature directions. Adaptive methods use historical gradient statistics to scale individual coordinates. Adagrad, for instance, uses $s_t=s_{t-1}+g_t^2$ and the effective learning rate $\eta/(\sqrt{s_t}+\epsilon)$. Frequent large gradients consequently receive smaller scaling. Under the matched baseline (LR 0.01, batch size 128), SGD reached 85% validation accuracy at epoch 2 and peaked at 91.71%, whereas Adagrad reached the target at epoch 1 and peaked at 92.88%. The different update rules plausibly explain the different trajectories, but the experiment does not directly measure per-coordinate scaling. Adam, RMSprop and RAdam collapsed at this same LR, so adaptivity alone does not guarantee convergence.
 
-**Why can adaptive learning rates accelerate training?** Per-coordinate scaling can help balance parameters with different gradient magnitudes. With suitable LR, Adam and RMSprop reach the target within the first epoch at BS=128. This is not a universal speed advantage: their update rules require extra state and computation, and their baseline with an unsuitable LR performs poorly.
+#### Q2. How does momentum improve optimization?
 
-**Why is Adam widely used?** It combines momentum-like first-moment estimation, adaptive second-moment scaling and bias correction, making it a practical starting point for many neural-network problems. Here, tuned Adam yields 91.993% mean test accuracy in about 49.88 s training time, but its LR=0.01 configuration collapses. It remains sensitive to hyperparameters.
+Momentum maintains a buffer $b_t=\mu b_{t-1}+g_t$ and updates $\theta_{t+1}=\theta_t-\eta b_t$. Consistent gradient directions accumulate, increasing progress, while alternating gradient components can partially cancel, reducing oscillation in narrow valleys. For an ideal constant gradient, $b_t\to g/(1-\mu)$. The baseline Momentum run reached the 85% target in 3.64 s compared with 6.29 s for vanilla SGD, and peaked at 92.82% versus 91.71%. The coefficient sweep showed that increasing momentum from 0.9 to 0.99 reduced final accuracy from 92.82% to 89.03%. Both momentum variants diverged at LR 0.1. Momentum can accelerate training, but excessive velocity can amplify overshooting; the learning rate and momentum must be tuned jointly.
 
-**Are adaptive methods always better than SGD with momentum?** No. Adagrad leads test accuracy in this study, but Momentum achieves the lowest test loss, fastest mean training among tuned configurations and lowest peak-validation SD. SGD has the lowest measured baseline GPU memory. Rankings depend on both configuration and metric.
+#### Q3. Why can adaptive learning rates accelerate training?
 
-**How does learning rate influence convergence and generalization?** Too-small updates may underfit a fixed training budget; too-large updates may overshoot, cause finite collapse or become numerically non-finite. The LR sweep demonstrates these cases. Even when accuracy is high, confidence on incorrect predictions can worsen cross entropy. The LR choice should balance stable training, validation performance and time rather than maximizing step size.
+Adaptive methods compensate for differences in gradient scales across parameters. RMSprop, for example, computes $v_t=\alpha v_{t-1}+(1-\alpha)g_t^2$ and scales the update by $\eta/(\sqrt{v_t}+\epsilon)$. This can suppress disproportionately large updates and permit relatively greater progress in coordinates with small historical gradients. Unlike Adagrad, the moving average can forget older observations. At batch size 128, Adagrad (LR 0.01), RMSprop (LR 0.001) and Adam (LR 0.001) reached 85% validation accuracy in the first epoch. However, SGD at its tuned LR 0.1 also reached the target in one epoch. Faster optimization in terms of epochs or updates does not necessarily mean less wall-clock time: adaptive state operations and batch-size-dependent throughput matter. The measured results support a conditional advantage rather than a universal acceleration claim.
+
+#### Q4. Why is Adam widely used in deep learning?
+
+Adam combines an exponential moving average of gradients (first moment), an exponential moving average of squared gradients (second moment), and bias correction for zero-initialized states. Its update is $\theta_{t+1}=\theta_t-\eta\hat m_t/(\sqrt{\hat v_t}+\epsilon)$. This provides smoothed directional information and adaptive per-parameter scaling, making its standard defaults a useful starting point for high-dimensional, noisy optimization. In the selected configurations, Adam achieved 91.993% mean test accuracy in 49.88 s versus 92.207% in 90.92 s for Adagrad. That is approximately 45% less measured training time for a 0.214 percentage-point accuracy difference, but the batch sizes differ (128 versus 32). Adam needs two persistent moment tensors, and its baseline LR 0.01 caused collapse. Its widespread usefulness is not evidence that it is universally best. RAdam adds variance rectification, but its tuned mean test accuracy (91.857%) and time (50.55 s) do not improve the measured Adam trade-off.
+
+#### Q5. Are adaptive methods always better than SGD with momentum?
+
+No. Optimizer selection depends on the loss landscape, model, training budget, learning rate, generalization and resource constraints. The selected Adagrad configuration led the mean test accuracy (92.207%) and macro F1 (0.9219), while Momentum achieved the lowest test cross entropy (0.2797), shortest mean training time (48.48 s), fastest mean time to the 85% target (3.71 s), and smallest peak validation accuracy SD (0.080 pp). RMSprop recorded the smallest test accuracy SD (0.049 pp). In the controlled baseline, Momentum finished at 92.82% while Adam, RMSprop and RAdam finished at 10%. These observations demonstrate different engineering trade-offs, not a universal ranking. The final configurations use different batch sizes and only three seeds, so differences are descriptive and do not establish statistical significance or isolate optimizer overhead.
+
+#### Q6. How does the learning rate influence convergence and generalization?
+
+The learning rate scales parameter updates. A very small value may require more iterations; a suitable value permits stable progress; an excessively large value can cause oscillation, overshooting or divergence. For the illustrative quadratic $L(w)=w^2$, $w_{t+1}=(1-2\eta)w_t$, so stability requires $|1-2\eta|<1$, or $0<\eta<1$. This is a toy-model condition, not a general bound for CNNs. In the learning-rate sweep, SGD reached only 80.52% peak validation accuracy at LR 0.0001 but 92.55% at 0.1. Momentum and Nesterov diverged at 0.1; Adam and RMSprop peaked at 92.95% at 0.001 but collapsed at 0.01. Learning rate also changes the optimization trajectory and can influence generalization; larger steps may leave some narrow basins, but neither a larger nor smaller LR guarantees better unseen-data performance. For Adam, LR 0.0001 produced 92.39% final validation accuracy compared with 92.12% at 0.001, although the latter had higher peak accuracy. Adagrad's training loss fell from 0.117744 to 0.001475 between epochs 5 and 20 while validation loss rose from 0.218349 to 0.372801. This is evidence of overfitting with respect to cross entropy; it motivates validation-based checkpoint selection. The experiments do not measure sharpness or calibration directly. The learning rate should be tuned with the optimizer and training budget using validation data rather than the independent test set.
+
+
 
 ### 17.2 Limitations and validity
 
@@ -1267,11 +1420,11 @@ The tuned configurations have different batch sizes; the measured costs compare 
 
 ## 18. Conclusion
 
-All six required gradient-based optimization algorithms were compared under matched baseline conditions and then studied through learning-rate, momentum, batch-size, adaptive-coefficient and epoch-budget experiments. The study preserves two numerical failures, identifies finite training collapse, and evaluates repeatability across three seeds. The final independent test evaluation uses 18 validation-selected checkpoints.
+All six required gradient-based optimization algorithms and the additional RAdam optimizer were compared under matched baseline conditions and then studied through learning-rate, momentum, batch-size, adaptive-coefficient and epoch-budget experiments. The study preserves two numerical failures, identifies finite training collapse, and evaluates repeatability across three seeds. The final independent test evaluation uses 21 validation-selected checkpoints.
 
 The learning-rate investigation shows that a shared scalar LR is not equally suitable for different update rules. Adam and RMSprop recover substantially when their LR is reduced to 0.001, while Momentum and Nesterov become numerically unstable at 0.1. The batch-size experiment shows a clear trade-off between accuracy, throughput and allocated memory. Epoch-budget analysis reveals rising validation cross entropy despite decreasing training loss and diminishing gains in peak accuracy.
 
-Adagrad (LR=0.01, BS=32) is the preferred tested configuration when classification accuracy is the main priority: mean best validation accuracy is 93.08%, mean test accuracy is 92.207% and macro F1 is 0.9219. Adam is a strong accuracy-time compromise, Momentum offers lower cross entropy and faster tuned training, and RMSprop has the smallest observed test accuracy variation. These findings support engineering-based optimizer selection rather than treating one optimizer as a universal default.
+Adam (LR=0.001, BS=128, betas=(0.8, 0.999)) remains the chosen overall optimizer: 91.993% mean test accuracy in 49.88 s. Adagrad leads mean test accuracy (92.207%), while RAdam reaches 91.857% in 50.55 s and does not improve the selected trade-off. Momentum offers lower cross entropy and faster tuned training, and RMSprop has the smallest observed test accuracy variation. These findings support engineering-based optimizer selection rather than treating one optimizer as a universal default.
 
 ## 19. Reproducibility
 
@@ -1362,7 +1515,7 @@ python3 -m experiments.build_readme
 
 ## 20. Complete results archive
 
-The following appendix contains all summary/comparison tables under `results/tables/` and all numerical class-level evaluation reports. Wide raw tables are in expandable sections to keep this README navigable; the linked CSV files preserve original precision and can be downloaded. The full per-run history files (including layer-wise gradient statistics) are linked individually instead of expanding thousands of cells. The figure galleries throughout this README embed every discovered result PNG, including all 18 confusion matrices. Any additional plots not matching the named experiment folders are included in the appendix below.
+The following appendix contains all summary/comparison tables under `results/tables/` and all numerical class-level evaluation reports. Wide raw tables are in expandable sections to keep this README navigable; the linked CSV files preserve original precision and can be downloaded. The full per-run history files (including layer-wise gradient statistics) are linked individually instead of expanding thousands of cells. The figure galleries throughout this README embed every discovered result PNG, including all 21 confusion matrices. Any additional plots not matching the named experiment folders are included in the appendix below.
 
 <!-- BEGIN EXTRA FIGURES -->
 All discovered result PNGs are included in their respective sections above.
@@ -1371,7 +1524,7 @@ All discovered result PNGs are included in their respective sections above.
 <!-- BEGIN TABLE ARCHIVE -->
 ### 20.1 Experiment and summary tables
 
-<details><summary>adaptive_comparison.csv — 8 rows</summary>
+<details><summary>adaptive_comparison.csv — 13 rows</summary>
 
 [Open original CSV](results/tables/adaptive_comparison.csv)
 
@@ -1385,10 +1538,15 @@ All discovered result PNGs are included in their respective sections above.
 | adam | 0.001 | 0.99 | 0.95 | 0.999 | completed | 20 | 19 | 92.6 | 92.04 | 0.3696199 | 49.78459 | 121.624 | 1 | 3.796697 |
 | adam | 0.001 | 0.99 | 0.9 | 0.99 | completed | 20 | 7 | 92.93 | 92.12 | 0.4626206 | 49.88163 | 121.624 | 1 | 3.78046 |
 | adam | 0.001 | 0.99 | 0.9 | 0.9999 | completed | 20 | 8 | 93.01 | 92.82 | 0.4328113 | 49.89217 | 121.624 | 1 | 3.780207 |
+| radam | 0.001 | 0.99 | 0.8 | 0.999 | completed | 20 | 9 | 92.94 | 92.65 | 0.3639136 | 50.32772 | 121.624 | 1 | 3.806019 |
+| radam | 0.001 | 0.99 | 0.9 | 0.999 | completed | 20 | 20 | 92.66 | 92.66 | 0.3487123 | 49.50369 | 121.624 | 1 | 3.706006 |
+| radam | 0.001 | 0.99 | 0.95 | 0.999 | completed | 20 | 17 | 92.68 | 91.99 | 0.3642486 | 50.36879 | 121.624 | 1 | 3.793772 |
+| radam | 0.001 | 0.99 | 0.9 | 0.99 | completed | 20 | 9 | 92.99 | 92.45 | 0.4637516 | 50.41166 | 121.624 | 1 | 3.804856 |
+| radam | 0.001 | 0.99 | 0.9 | 0.9999 | completed | 20 | 18 | 92.28 | 91.05 | 0.3715785 | 50.44905 | 121.624 | 1 | 3.800385 |
 
 </details>
 
-<details><summary>adaptive_results.csv — 8 rows</summary>
+<details><summary>adaptive_results.csv — 13 rows</summary>
 
 [Open original CSV](results/tables/adaptive_results.csv)
 
@@ -1402,10 +1560,15 @@ All discovered result PNGs are included in their respective sections above.
 | adam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.95, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 19 | 92.6 | 0.02691559 | 0.3696199 | 92.04 | 49.78459 | 7.69556 | 121.624 | 1 | 3.796697 | adaptive_adam_lr0.001_a0.99_b10.95_b20.999_bs128_ep20_seed42 | 0.95 | 0.999 |
 | adam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.99] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 7 | 92.93 | 0.0203016 | 0.4626206 | 92.12 | 49.88163 | 7.857765 | 121.624 | 1 | 3.78046 | adaptive_adam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed42 | 0.9 | 0.99 |
 | adam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.9999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 8 | 93.01 | 0.02401834 | 0.4328113 | 92.82 | 49.89217 | 7.946245 | 121.624 | 1 | 3.780207 | adaptive_adam_lr0.001_a0.99_b10.9_b20.9999_bs128_ep20_seed42 | 0.9 | 0.9999 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.8, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 9 | 92.94 | 0.03086453 | 0.3639136 | 92.65 | 50.32772 | 7.899885 | 121.624 | 1 | 3.806019 | adaptive_radam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed42 | 0.8 | 0.999 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 20 | 92.66 | 0.03730837 | 0.3487123 | 92.66 | 49.50369 | 7.453334 | 121.624 | 1 | 3.706006 | lr_sweep_radam_lr0.001_bs128_ep20_seed42 | 0.9 | 0.999 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.95, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 17 | 92.68 | 0.03391209 | 0.3642486 | 91.99 | 50.36879 | 7.96861 | 121.624 | 1 | 3.793772 | adaptive_radam_lr0.001_a0.99_b10.95_b20.999_bs128_ep20_seed42 | 0.95 | 0.999 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.99] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 9 | 92.99 | 0.02357709 | 0.4637516 | 92.45 | 50.41166 | 7.910399 | 121.624 | 1 | 3.804856 | adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed42 | 0.9 | 0.99 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.9999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 18 | 92.28 | 0.03829939 | 0.3715785 | 91.05 | 50.44905 | 7.926352 | 121.624 | 1 | 3.800385 | adaptive_radam_lr0.001_a0.99_b10.9_b20.9999_bs128_ep20_seed42 | 0.9 | 0.9999 |
 
 </details>
 
-<details><summary>baseline_comparison.csv — 6 rows</summary>
+<details><summary>baseline_comparison.csv — 7 rows</summary>
 
 [Open original CSV](results/tables/baseline_comparison.csv)
 
@@ -1417,10 +1580,11 @@ All discovered result PNGs are included in their respective sections above.
 | adagrad | completed | 20 | 18 | 92.88 | 92.84 | 0.3613836 | 49.20092 | 119.8081 | 1 | 3.820643 |
 | rmsprop | completed | 20 | 1 | 29.35 | 10 | 2.302705 | 48.27467 | 119.1206 | — | — |
 | adam | completed | 20 | 3 | 89.03 | 10 | 2.302747 | 48.91293 | 121.624 | 1 | 3.765597 |
+| radam | completed | 20 | 3 | 91.27 | 10 | 2.302747 | 48.4831 | 121.624 | 1 | 3.616235 |
 
 </details>
 
-<details><summary>baseline_results.csv — 6 rows</summary>
+<details><summary>baseline_results.csv — 7 rows</summary>
 
 [Open original CSV](results/tables/baseline_results.csv)
 
@@ -1432,10 +1596,11 @@ All discovered result PNGs are included in their respective sections above.
 | adagrad | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 18 | 92.88 | 0.003566412 | 0.3613836 | 92.84 | 49.20092 | 7.562241 | 119.8081 | 1 | 3.820643 |
 | rmsprop | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 1 | 29.35 | 2.303435 | 2.302705 | 10 | 48.27467 | 7.698059 | 119.1206 | — | — |
 | adam | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 3 | 89.03 | 2.303419 | 2.302747 | 10 | 48.91293 | 7.631491 | 121.624 | 1 | 3.765597 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 3 | 91.27 | 2.303421 | 2.302747 | 10 | 48.4831 | 7.351607 | 121.624 | 1 | 3.616235 |
 
 </details>
 
-<details><summary>batch_size_comparison.csv — 24 rows</summary>
+<details><summary>batch_size_comparison.csv — 28 rows</summary>
 
 [Open original CSV](results/tables/batch_size_comparison.csv)
 
@@ -1461,6 +1626,10 @@ All discovered result PNGs are included in their respective sections above.
 | nesterov | 0.01 | 64 | completed | 20 | 6 | 92.77 | 92.2 | 0.4445278 | 54.67014 | 71.33252 | 1 | 4.088544 | 782 | 15640 | 782 | 18291.52 |
 | nesterov | 0.01 | 128 | completed | 20 | 10 | 92.72 | 92.22 | 0.4010425 | 48.26376 | 119.1206 | 1 | 3.667168 | 391 | 7820 | 391 | 20719.48 |
 | nesterov | 0.01 | 256 | completed | 20 | 10 | 92.39 | 91.92 | 0.3578513 | 45.63702 | 214.9619 | 1 | 3.439448 | 196 | 3920 | 196 | 21912.04 |
+| radam | 0.001 | 32 | completed | 20 | 12 | 92.82 | 92.52 | 0.450047 | 93.53117 | 50.00488 | 1 | 6.054208 | 1563 | 31260 | 1563 | 10691.62 |
+| radam | 0.001 | 64 | completed | 20 | 18 | 92.75 | 92.19 | 0.4123309 | 57.54891 | 73.14844 | 1 | 4.224572 | 782 | 15640 | 782 | 17376.53 |
+| radam | 0.001 | 128 | completed | 20 | 20 | 92.66 | 92.66 | 0.3487123 | 49.50369 | 121.624 | 1 | 3.706006 | 391 | 7820 | 391 | 20200.52 |
+| radam | 0.001 | 256 | completed | 20 | 9 | 92.58 | 91.54 | 0.3525658 | 46.18559 | 216.7778 | 1 | 3.473659 | 196 | 3920 | 196 | 21651.78 |
 | sgd | 0.1 | 32 | completed | 20 | 17 | 92.4 | 92.2 | 0.3986807 | 84.31257 | 46.37305 | 1 | 5.636043 | 1563 | 31260 | 1563 | 11860.63 |
 | sgd | 0.1 | 64 | completed | 20 | 20 | 92.66 | 92.66 | 0.404252 | 54.41121 | 69.60938 | 1 | 4.031777 | 782 | 15640 | 782 | 18378.57 |
 | sgd | 0.1 | 128 | completed | 20 | 15 | 92.55 | 92.07 | 0.4261805 | 47.83761 | 118.0859 | 1 | 3.659049 | 391 | 7820 | 391 | 20904.06 |
@@ -1468,7 +1637,7 @@ All discovered result PNGs are included in their respective sections above.
 
 </details>
 
-<details><summary>batch_size_results.csv — 24 rows</summary>
+<details><summary>batch_size_results.csv — 28 rows</summary>
 
 [Open original CSV](results/tables/batch_size_results.csv)
 
@@ -1494,6 +1663,10 @@ All discovered result PNGs are included in their respective sections above.
 | nesterov | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.9 | 0.99 | [0.9, 0.999] | 64 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 6 | 92.77 | 0.02542519 | 0.4445278 | 92.2 | 54.67014 | 8.439 | 71.33252 | 1 | 4.088544 | batch_sweep_nesterov_lr0.01_bs64_ep20_seed42 | 782 | 15640 | 782 | 18291.52 |
 | nesterov | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 10 | 92.72 | 0.02004166 | 0.4010425 | 92.22 | 48.26376 | 7.505627 | 119.1206 | 1 | 3.667168 | baseline_nesterov_lr0.01_bs128_ep20_seed42 | 391 | 7820 | 391 | 20719.48 |
 | nesterov | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.9 | 0.99 | [0.9, 0.999] | 256 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 10 | 92.39 | 0.02344231 | 0.3578513 | 91.92 | 45.63702 | 7.948421 | 214.9619 | 1 | 3.439448 | batch_sweep_nesterov_lr0.01_bs256_ep20_seed42 | 196 | 3920 | 196 | 21912.04 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.999] | 32 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 12 | 92.82 | 0.03517108 | 0.450047 | 92.52 | 93.53117 | 9.165116 | 50.00488 | 1 | 6.054208 | batch_sweep_radam_lr0.001_bs32_ep20_seed42 | 1563 | 31260 | 1563 | 10691.62 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.999] | 64 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 18 | 92.75 | 0.03358084 | 0.4123309 | 92.19 | 57.54891 | 8.076686 | 73.14844 | 1 | 4.224572 | batch_sweep_radam_lr0.001_bs64_ep20_seed42 | 782 | 15640 | 782 | 17376.53 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 20 | 92.66 | 0.03730837 | 0.3487123 | 92.66 | 49.50369 | 7.453334 | 121.624 | 1 | 3.706006 | lr_sweep_radam_lr0.001_bs128_ep20_seed42 | 391 | 7820 | 391 | 20200.52 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.999] | 256 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 9 | 92.58 | 0.0389795 | 0.3525658 | 91.54 | 46.18559 | 7.645542 | 216.7778 | 1 | 3.473659 | batch_sweep_radam_lr0.001_bs256_ep20_seed42 | 196 | 3920 | 196 | 21651.78 |
 | sgd | LeakyGELUCNN | Fashion-MNIST | 0.1 | 0.9 | 0.99 | [0.9, 0.999] | 32 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 17 | 92.4 | 0.049622 | 0.3986807 | 92.2 | 84.31257 | 9.62256 | 46.37305 | 1 | 5.636043 | batch_sweep_sgd_lr0.1_bs32_ep20_seed42 | 1563 | 31260 | 1563 | 11860.63 |
 | sgd | LeakyGELUCNN | Fashion-MNIST | 0.1 | 0.9 | 0.99 | [0.9, 0.999] | 64 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 20 | 92.66 | 0.02312874 | 0.404252 | 92.66 | 54.41121 | 8.433731 | 69.60938 | 1 | 4.031777 | batch_sweep_sgd_lr0.1_bs64_ep20_seed42 | 782 | 15640 | 782 | 18378.57 |
 | sgd | LeakyGELUCNN | Fashion-MNIST | 0.1 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 15 | 92.55 | 0.007952901 | 0.4261805 | 92.07 | 47.83761 | 7.566847 | 118.0859 | 1 | 3.659049 | lr_sweep_sgd_lr0.1_bs128_ep20_seed42 | 391 | 7820 | 391 | 20904.06 |
@@ -1501,7 +1674,7 @@ All discovered result PNGs are included in their respective sections above.
 
 </details>
 
-<details><summary>best_batch_sizes.csv — 6 rows</summary>
+<details><summary>best_batch_sizes.csv — 7 rows</summary>
 
 [Open original CSV](results/tables/best_batch_sizes.csv)
 
@@ -1511,12 +1684,13 @@ All discovered result PNGs are included in their respective sections above.
 | rmsprop | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.999] | 32 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 16 | 93.08 | 0.04199804 | 0.5516965 | 91.84 | 90.25173 | 9.450599 | 48.18896 | 1 | 5.725948 | batch_sweep_rmsprop_lr0.001_bs32_ep20_seed42 | 1563 | 31260 | 1563 | 11080.12 |
 | adam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 14 | 92.95 | 0.023578 | 0.4131716 | 92.12 | 50.07839 | 7.950297 | 121.624 | 1 | 3.798415 | lr_sweep_adam_lr0.001_bs128_ep20_seed42 | 391 | 7820 | 391 | 19968.69 |
 | momentum | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 20 | 92.82 | 0.01895083 | 0.3707128 | 92.82 | 47.87876 | 7.555553 | 119.1206 | 1 | 3.639527 | baseline_momentum_lr0.01_bs128_ep20_seed42 | 391 | 7820 | 391 | 20886.09 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.999] | 32 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 12 | 92.82 | 0.03517108 | 0.450047 | 92.52 | 93.53117 | 9.165116 | 50.00488 | 1 | 6.054208 | batch_sweep_radam_lr0.001_bs32_ep20_seed42 | 1563 | 31260 | 1563 | 10691.62 |
 | nesterov | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.9 | 0.99 | [0.9, 0.999] | 64 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 6 | 92.77 | 0.02542519 | 0.4445278 | 92.2 | 54.67014 | 8.439 | 71.33252 | 1 | 4.088544 | batch_sweep_nesterov_lr0.01_bs64_ep20_seed42 | 782 | 15640 | 782 | 18291.52 |
 | sgd | LeakyGELUCNN | Fashion-MNIST | 0.1 | 0.9 | 0.99 | [0.9, 0.999] | 64 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 20 | 92.66 | 0.02312874 | 0.404252 | 92.66 | 54.41121 | 8.433731 | 69.60938 | 1 | 4.031777 | batch_sweep_sgd_lr0.1_bs64_ep20_seed42 | 782 | 15640 | 782 | 18378.57 |
 
 </details>
 
-<details><summary>best_configurations.csv — 6 rows</summary>
+<details><summary>best_configurations.csv — 7 rows</summary>
 
 [Open original CSV](results/tables/best_configurations.csv)
 
@@ -1525,13 +1699,14 @@ All discovered result PNGs are included in their respective sections above.
 | adagrad | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.9 | 0.99 | [0.9, 0.999] | 32 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 16 | 93.26 | 0.001475209 | 0.3728013 | 93.22 | 90.43401 | 9.775094 | 48.18896 | 1 | 6.001567 | batch_sweep_adagrad_lr0.01_bs32_ep20_seed42 | 1563 | 31260 | 1563 | 11057.79 | — | — |
 | rmsprop | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.999] | 32 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 16 | 93.08 | 0.04199804 | 0.5516965 | 91.84 | 90.25173 | 9.450599 | 48.18896 | 1 | 5.725948 | batch_sweep_rmsprop_lr0.001_bs32_ep20_seed42 | 1563 | 31260 | 1563 | 11080.12 | — | — |
 | adam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.8, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 15 | 93.07 | 0.0178666 | 0.4739508 | 92.65 | 49.63528 | 7.593308 | 121.624 | 1 | 3.735747 | adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed42 | — | — | — | — | 0.8 | 0.999 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.99] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 9 | 92.99 | 0.02357709 | 0.4637516 | 92.45 | 50.41166 | 7.910399 | 121.624 | 1 | 3.804856 | adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed42 | — | — | — | — | 0.9 | 0.99 |
 | momentum | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.95 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 7 | 92.83 | 0.02528083 | 0.4163921 | 92.51 | 47.83465 | 7.52213 | 119.1206 | 1 | 3.647916 | momentum_sweep_momentum_m0.95_lr0.01_bs128_ep20_seed42 | — | — | — | — | — | — |
 | nesterov | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.9 | 0.99 | [0.9, 0.999] | 64 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 6 | 92.77 | 0.02542519 | 0.4445278 | 92.2 | 54.67014 | 8.439 | 71.33252 | 1 | 4.088544 | batch_sweep_nesterov_lr0.01_bs64_ep20_seed42 | 782 | 15640 | 782 | 18291.52 | — | — |
 | sgd | LeakyGELUCNN | Fashion-MNIST | 0.1 | 0.9 | 0.99 | [0.9, 0.999] | 64 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 20 | 92.66 | 0.02312874 | 0.404252 | 92.66 | 54.41121 | 8.433731 | 69.60938 | 1 | 4.031777 | batch_sweep_sgd_lr0.1_bs64_ep20_seed42 | 782 | 15640 | 782 | 18378.57 | — | — |
 
 </details>
 
-<details><summary>best_learning_rates.csv — 6 rows</summary>
+<details><summary>best_learning_rates.csv — 7 rows</summary>
 
 [Open original CSV](results/tables/best_learning_rates.csv)
 
@@ -1542,11 +1717,12 @@ All discovered result PNGs are included in their respective sections above.
 | adagrad | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 18 | 92.88 | 0.003566412 | 0.3613836 | 92.84 | 49.20092 | 7.562241 | 119.8081 | 1 | 3.820643 | baseline_adagrad_lr0.01_bs128_ep20_seed42 |
 | momentum | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 20 | 92.82 | 0.01895083 | 0.3707128 | 92.82 | 47.87876 | 7.555553 | 119.1206 | 1 | 3.639527 | baseline_momentum_lr0.01_bs128_ep20_seed42 |
 | nesterov | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 10 | 92.72 | 0.02004166 | 0.4010425 | 92.22 | 48.26376 | 7.505627 | 119.1206 | 1 | 3.667168 | baseline_nesterov_lr0.01_bs128_ep20_seed42 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 20 | 92.66 | 0.03730837 | 0.3487123 | 92.66 | 49.50369 | 7.453334 | 121.624 | 1 | 3.706006 | lr_sweep_radam_lr0.001_bs128_ep20_seed42 |
 | sgd | LeakyGELUCNN | Fashion-MNIST | 0.1 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 15 | 92.55 | 0.007952901 | 0.4261805 | 92.07 | 47.83761 | 7.566847 | 118.0859 | 1 | 3.659049 | lr_sweep_sgd_lr0.1_bs128_ep20_seed42 |
 
 </details>
 
-<details><summary>epoch_comparison.csv — 24 rows</summary>
+<details><summary>epoch_comparison.csv — 28 rows</summary>
 
 [Open original CSV](results/tables/epoch_comparison.csv)
 
@@ -1564,6 +1740,10 @@ All discovered result PNGs are included in their respective sections above.
 | adam | adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed42 | 0.001 | 128 | 10 | 8 | 92.94 | 98.092 | 92.45 | 0.05300414 | 0.2833501 | 5.642 | 0.2303459 | 25.01431 | 121.624 | 1 | 3.735747 |
 | adam | adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed42 | 0.001 | 128 | 15 | 15 | 93.07 | 98.782 | 93.07 | 0.03459462 | 0.337969 | 5.712 | 0.3033744 | 37.36255 | 121.624 | 1 | 3.735747 |
 | adam | adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed42 | 0.001 | 128 | 20 | 15 | 93.07 | 99.376 | 92.65 | 0.0178666 | 0.4739508 | 6.726 | 0.4560842 | 49.63528 | 121.624 | 1 | 3.735747 |
+| radam | adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed42 | 0.001 | 128 | 5 | 5 | 92.96 | 94.706 | 92.96 | 0.1386359 | 0.2088378 | 1.746 | 0.07020186 | 13.00869 | 121.624 | 1 | 3.804856 |
+| radam | adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed42 | 0.001 | 128 | 10 | 9 | 92.99 | 98.246 | 92.24 | 0.04678526 | 0.3108125 | 6.006 | 0.2640272 | 25.47917 | 121.624 | 1 | 3.804856 |
+| radam | adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed42 | 0.001 | 128 | 15 | 9 | 92.99 | 98.914 | 92.59 | 0.03076343 | 0.366545 | 6.324 | 0.3357815 | 37.93963 | 121.624 | 1 | 3.804856 |
+| radam | adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed42 | 0.001 | 128 | 20 | 9 | 92.99 | 99.194 | 92.45 | 0.02357709 | 0.4637516 | 6.744 | 0.4401746 | 50.41166 | 121.624 | 1 | 3.804856 |
 | momentum | momentum_sweep_momentum_m0.95_lr0.01_bs128_ep20_seed42 | 0.01 | 128 | 5 | 4 | 91.72 | 94.128 | 91.51 | 0.158086 | 0.2472324 | 2.618 | 0.08914638 | 12.35919 | 119.1206 | 1 | 3.647916 |
 | momentum | momentum_sweep_momentum_m0.95_lr0.01_bs128_ep20_seed42 | 0.01 | 128 | 10 | 7 | 92.83 | 97.464 | 92.65 | 0.06719224 | 0.2567043 | 4.814 | 0.1895121 | 24.16207 | 119.1206 | 1 | 3.647916 |
 | momentum | momentum_sweep_momentum_m0.95_lr0.01_bs128_ep20_seed42 | 0.01 | 128 | 15 | 7 | 92.83 | 98.494 | 92.45 | 0.04079103 | 0.3402492 | 6.044 | 0.2994581 | 35.99661 | 119.1206 | 1 | 3.647916 |
@@ -1579,22 +1759,23 @@ All discovered result PNGs are included in their respective sections above.
 
 </details>
 
-<details><summary>final_comparison.csv — 6 rows</summary>
+<details><summary>final_comparison.csv — 7 rows</summary>
 
 [Open original CSV](results/tables/final_comparison.csv)
 
 | optimizer | evaluated_runs | mean_test_accuracy | std_test_accuracy | mean_test_loss | mean_precision | mean_recall | mean_f1 | std_f1 | mean_evaluation_time | mean_time_per_image | successful_runs | mean_best_accuracy | std_best_accuracy | min_best_accuracy | max_best_accuracy | mean_final_accuracy | std_final_accuracy | mean_final_loss | mean_training_time | std_training_time | mean_gpu_memory | mean_convergence_time | reached_target_runs | total_runs | failed_runs | new_seeds_mean_accuracy | lr | batch_size | momentum | alpha | betas |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| adagrad | 3 | 92.20667 | 0.3178574 | 0.3515701 | 0.9218915 | 0.9220667 | 0.9218626 | 0.003138253 | 0.4116504 | 0.04116504 | 3 | 93.08 | 0.18 | 92.9 | 93.26 | 93.04667 | 0.1616581 | 0.3608103 | 90.92057 | 0.9836898 | 48.18896 | 6.128358 | 3 | 3 | 0 | 92.99 | 0.01 | 32 | 0.9 | 0.99 | [0.9, 0.999] |
-| adam | 3 | 91.99333 | 0.3370954 | 0.3225203 | 0.9199757 | 0.9199333 | 0.9196121 | 0.003506938 | 0.3249994 | 0.03249994 | 3 | 92.83667 | 0.3292922 | 92.46 | 93.07 | 92.48667 | 0.4289911 | 0.4280176 | 49.88011 | 0.2236146 | 121.624 | 3.783419 | 3 | 3 | 0 | 92.72 | 0.001 | 128 | 0.9 | 0.99 | [0.8, 0.999] |
-| rmsprop | 3 | 91.79667 | 0.04932883 | 0.4978868 | 0.9179841 | 0.9179667 | 0.9177022 | 0.0005865775 | 0.3223753 | 0.03223753 | 3 | 92.94333 | 0.1305118 | 92.82 | 93.08 | 92.22 | 0.3345146 | 0.5242283 | 89.22713 | 0.9467084 | 48.18896 | 5.883105 | 3 | 3 | 0 | 92.875 | 0.001 | 32 | 0.9 | 0.99 | [0.9, 0.999] |
-| nesterov | 3 | 91.79333 | 0.3066486 | 0.3755105 | 0.9181659 | 0.9179333 | 0.9179011 | 0.002820459 | 0.3218947 | 0.03218947 | 3 | 92.81667 | 0.1171893 | 92.73 | 92.95 | 92.43 | 0.4513314 | 0.3954632 | 54.82585 | 0.1390891 | 71.33252 | 4.078135 | 3 | 3 | 0 | 92.84 | 0.01 | 64 | 0.9 | 0.99 | [0.9, 0.999] |
-| momentum | 3 | 91.47 | 0.07 | 0.2796929 | 0.9153375 | 0.9147 | 0.9146958 | 0.001254101 | 0.325942 | 0.0325942 | 3 | 92.75333 | 0.08020806 | 92.67 | 92.83 | 92.08667 | 0.3873414 | 0.4207197 | 48.47705 | 0.5563596 | 119.1206 | 3.709715 | 3 | 3 | 0 | 92.715 | 0.01 | 128 | 0.95 | 0.99 | [0.9, 0.999] |
-| sgd | 3 | 91.37333 | 0.402782 | 0.4115762 | 0.9141603 | 0.9137333 | 0.9135216 | 0.00355243 | 0.3279932 | 0.03279932 | 3 | 92.37667 | 0.2956913 | 92.07 | 92.66 | 91.86333 | 0.6929887 | 0.4107131 | 54.33232 | 0.2328926 | 69.60938 | 5.020229 | 3 | 3 | 0 | 92.235 | 0.1 | 64 | 0.9 | 0.99 | [0.9, 0.999] |
+| adagrad | 3 | 92.20667 | 0.3178574 | 0.3515701 | 0.9218915 | 0.9220667 | 0.9218626 | 0.003138253 | 0.4196576 | 0.04196576 | 3 | 93.08 | 0.18 | 92.9 | 93.26 | 93.04667 | 0.1616581 | 0.3608103 | 90.92057 | 0.9836898 | 48.18896 | 6.128358 | 3 | 3 | 0 | 92.99 | 0.01 | 32 | 0.9 | 0.99 | [0.9, 0.999] |
+| adam | 3 | 91.99333 | 0.3370954 | 0.3225203 | 0.9199757 | 0.9199333 | 0.9196121 | 0.003506938 | 0.3100943 | 0.03100943 | 3 | 92.83667 | 0.3292922 | 92.46 | 93.07 | 92.48667 | 0.4289911 | 0.4280176 | 49.88011 | 0.2236146 | 121.624 | 3.783419 | 3 | 3 | 0 | 92.72 | 0.001 | 128 | 0.9 | 0.99 | [0.8, 0.999] |
+| radam | 3 | 91.85667 | 0.3711244 | 0.3415218 | 0.9191788 | 0.9185667 | 0.9187134 | 0.003526306 | 0.3243731 | 0.03243731 | 3 | 92.90333 | 0.1767295 | 92.7 | 93.02 | 92.61 | 0.2116601 | 0.4669957 | 50.55243 | 0.1407654 | 121.624 | 3.807921 | 3 | 3 | 0 | 92.86 | 0.001 | 128 | 0.9 | 0.99 | [0.9, 0.99] |
+| rmsprop | 3 | 91.79667 | 0.04932883 | 0.4978868 | 0.9179841 | 0.9179667 | 0.9177022 | 0.0005865775 | 0.315096 | 0.0315096 | 3 | 92.94333 | 0.1305118 | 92.82 | 93.08 | 92.22 | 0.3345146 | 0.5242283 | 89.22713 | 0.9467084 | 48.18896 | 5.883105 | 3 | 3 | 0 | 92.875 | 0.001 | 32 | 0.9 | 0.99 | [0.9, 0.999] |
+| nesterov | 3 | 91.79333 | 0.3066486 | 0.3755105 | 0.9181659 | 0.9179333 | 0.9179011 | 0.002820459 | 0.3106806 | 0.03106806 | 3 | 92.81667 | 0.1171893 | 92.73 | 92.95 | 92.43 | 0.4513314 | 0.3954632 | 54.82585 | 0.1390891 | 71.33252 | 4.078135 | 3 | 3 | 0 | 92.84 | 0.01 | 64 | 0.9 | 0.99 | [0.9, 0.999] |
+| momentum | 3 | 91.47 | 0.07 | 0.2796929 | 0.9153375 | 0.9147 | 0.9146958 | 0.001254101 | 0.3083445 | 0.03083445 | 3 | 92.75333 | 0.08020806 | 92.67 | 92.83 | 92.08667 | 0.3873414 | 0.4207197 | 48.47705 | 0.5563596 | 119.1206 | 3.709715 | 3 | 3 | 0 | 92.715 | 0.01 | 128 | 0.95 | 0.99 | [0.9, 0.999] |
+| sgd | 3 | 91.37333 | 0.402782 | 0.4115762 | 0.9141603 | 0.9137333 | 0.9135216 | 0.00355243 | 0.3215084 | 0.03215084 | 3 | 92.37667 | 0.2956913 | 92.07 | 92.66 | 91.86333 | 0.6929887 | 0.4107131 | 54.33232 | 0.2328926 | 69.60938 | 5.020229 | 3 | 3 | 0 | 92.235 | 0.1 | 64 | 0.9 | 0.99 | [0.9, 0.999] |
 
 </details>
 
-<details><summary>learning_rate_comparison.csv — 24 rows</summary>
+<details><summary>learning_rate_comparison.csv — 28 rows</summary>
 
 [Open original CSV](results/tables/learning_rate_comparison.csv)
 
@@ -1624,10 +1805,14 @@ All discovered result PNGs are included in their respective sections above.
 | adam | 0.001 | completed | 20 | 14 | 92.95 | 92.12 | 0.4131716 | 50.07839 | 121.624 | 1 | 3.798415 |
 | adam | 0.01 | completed | 20 | 3 | 89.03 | 10 | 2.302747 | 48.91293 | 121.624 | 1 | 3.765597 |
 | adam | 0.1 | completed | 20 | 1 | 10 | 10 | 2.308662 | 49.39029 | 121.624 | — | — |
+| radam | 0.0001 | completed | 20 | 17 | 92.32 | 92.26 | 0.2423927 | 49.74948 | 121.624 | 2 | 6.422752 |
+| radam | 0.001 | completed | 20 | 20 | 92.66 | 92.66 | 0.3487123 | 49.50369 | 121.624 | 1 | 3.706006 |
+| radam | 0.01 | completed | 20 | 3 | 91.27 | 10 | 2.302747 | 48.4831 | 121.624 | 1 | 3.616235 |
+| radam | 0.1 | completed | 20 | 1 | 10 | 10 | 2.309394 | 48.75425 | 121.624 | — | — |
 
 </details>
 
-<details><summary>learning_rate_results.csv — 24 rows</summary>
+<details><summary>learning_rate_results.csv — 28 rows</summary>
 
 [Open original CSV](results/tables/learning_rate_results.csv)
 
@@ -1657,6 +1842,10 @@ All discovered result PNGs are included in their respective sections above.
 | adam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 14 | 92.95 | 0.023578 | 0.4131716 | 92.12 | 50.07839 | 7.950297 | 121.624 | 1 | 3.798415 | lr_sweep_adam_lr0.001_bs128_ep20_seed42 |
 | adam | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 3 | 89.03 | 2.303419 | 2.302747 | 10 | 48.91293 | 7.631491 | 121.624 | 1 | 3.765597 | baseline_adam_lr0.01_bs128_ep20_seed42 |
 | adam | LeakyGELUCNN | Fashion-MNIST | 0.1 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 1 | 10 | 2.310271 | 2.308662 | 10 | 49.39029 | 7.865336 | 121.624 | — | — | lr_sweep_adam_lr0.1_bs128_ep20_seed42 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.0001 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 17 | 92.32 | 0.08364257 | 0.2423927 | 92.26 | 49.74948 | 7.488736 | 121.624 | 2 | 6.422752 | lr_sweep_radam_lr0.0001_bs128_ep20_seed42 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 20 | 92.66 | 0.03730837 | 0.3487123 | 92.66 | 49.50369 | 7.453334 | 121.624 | 1 | 3.706006 | lr_sweep_radam_lr0.001_bs128_ep20_seed42 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 3 | 91.27 | 2.303421 | 2.302747 | 10 | 48.4831 | 7.351607 | 121.624 | 1 | 3.616235 | baseline_radam_lr0.01_bs128_ep20_seed42 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.1 | 0.9 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 1 | 10 | 2.309289 | 2.309394 | 10 | 48.75425 | 7.621042 | 121.624 | — | — | lr_sweep_radam_lr0.1_bs128_ep20_seed42 |
 
 </details>
 
@@ -1694,7 +1883,7 @@ All discovered result PNGs are included in their respective sections above.
 
 </details>
 
-<details><summary>stability_comparison.csv — 18 rows</summary>
+<details><summary>stability_comparison.csv — 21 rows</summary>
 
 [Open original CSV](results/tables/stability_comparison.csv)
 
@@ -1709,6 +1898,9 @@ All discovered result PNGs are included in their respective sections above.
 | adam | 42 | 0.001 | 128 | completed | 15 | 93.07 | 92.65 | 0.4739508 | 49.63528 | 121.624 | 1 | 3.735747 |
 | adam | 123 | 0.001 | 128 | completed | 11 | 92.98 | 92.81 | 0.371239 | 50.07356 | 121.624 | 1 | 3.816692 |
 | adam | 2026 | 0.001 | 128 | completed | 5 | 92.46 | 92 | 0.438863 | 49.9315 | 121.624 | 1 | 3.797819 |
+| radam | 42 | 0.001 | 128 | completed | 9 | 92.99 | 92.45 | 0.4637516 | 50.41166 | 121.624 | 1 | 3.804856 |
+| radam | 123 | 0.001 | 128 | completed | 8 | 93.02 | 92.85 | 0.4339756 | 50.55243 | 121.624 | 1 | 3.801522 |
+| radam | 2026 | 0.001 | 128 | completed | 12 | 92.7 | 92.53 | 0.5032598 | 50.69319 | 121.624 | 1 | 3.817386 |
 | momentum | 42 | 0.01 | 128 | completed | 7 | 92.83 | 92.51 | 0.4163921 | 47.83465 | 119.1206 | 1 | 3.647916 |
 | momentum | 123 | 0.01 | 128 | completed | 9 | 92.67 | 91.75 | 0.4004212 | 48.80419 | 119.1206 | 1 | 3.724043 |
 | momentum | 2026 | 0.01 | 128 | completed | 10 | 92.76 | 92 | 0.4453456 | 48.79229 | 119.1206 | 1 | 3.757185 |
@@ -1721,7 +1913,7 @@ All discovered result PNGs are included in their respective sections above.
 
 </details>
 
-<details><summary>stability_results.csv — 18 rows</summary>
+<details><summary>stability_results.csv — 21 rows</summary>
 
 [Open original CSV](results/tables/stability_results.csv)
 
@@ -1736,6 +1928,9 @@ All discovered result PNGs are included in their respective sections above.
 | adam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.8, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 15 | 93.07 | 0.0178666 | 0.4739508 | 92.65 | 49.63528 | 7.593308 | 121.624 | 1 | 3.735747 | adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed42 |
 | adam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.8, 0.999] | 128 | 20 | 123 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 11 | 92.98 | 0.02587332 | 0.371239 | 92.81 | 50.07356 | 7.863609 | 121.624 | 1 | 3.816692 | stability_adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed123 |
 | adam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.8, 0.999] | 128 | 20 | 2026 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 5 | 92.46 | 0.03139087 | 0.438863 | 92 | 49.9315 | 7.959459 | 121.624 | 1 | 3.797819 | stability_adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed2026 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.99] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 9 | 92.99 | 0.02357709 | 0.4637516 | 92.45 | 50.41166 | 7.910399 | 121.624 | 1 | 3.804856 | adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed42 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.99] | 128 | 20 | 123 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 8 | 93.02 | 0.02304963 | 0.4339756 | 92.85 | 50.55243 | 7.994313 | 121.624 | 1 | 3.801522 | stability_adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed123 |
+| radam | LeakyGELUCNN | Fashion-MNIST | 0.001 | 0.9 | 0.99 | [0.9, 0.99] | 128 | 20 | 2026 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 12 | 92.7 | 0.02525527 | 0.5032598 | 92.53 | 50.69319 | 8.132861 | 121.624 | 1 | 3.817386 | stability_adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed2026 |
 | momentum | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.95 | 0.99 | [0.9, 0.999] | 128 | 20 | 42 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 7 | 92.83 | 0.02528083 | 0.4163921 | 92.51 | 47.83465 | 7.52213 | 119.1206 | 1 | 3.647916 | momentum_sweep_momentum_m0.95_lr0.01_bs128_ep20_seed42 |
 | momentum | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.95 | 0.99 | [0.9, 0.999] | 128 | 20 | 123 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 9 | 92.67 | 0.03663438 | 0.4004212 | 91.75 | 48.80419 | 7.989247 | 119.1206 | 1 | 3.724043 | stability_momentum_sweep_momentum_m0.95_lr0.01_bs128_ep20_seed123 |
 | momentum | LeakyGELUCNN | Fashion-MNIST | 0.01 | 0.95 | 0.99 | [0.9, 0.999] | 128 | 20 | 2026 | 4 | 85 | FP32 | cuda | 2.9.1+cu128 | 475434 | NVIDIA GeForce RTX 3060 Laptop GPU | completed | — | 20 | 10 | 92.76 | 0.02917835 | 0.4453456 | 92 | 48.79229 | 7.941873 | 119.1206 | 1 | 3.757185 | stability_momentum_sweep_momentum_m0.95_lr0.01_bs128_ep20_seed2026 |
@@ -1748,7 +1943,7 @@ All discovered result PNGs are included in their respective sections above.
 
 </details>
 
-<details><summary>stability_statistics.csv — 6 rows</summary>
+<details><summary>stability_statistics.csv — 7 rows</summary>
 
 [Open original CSV](results/tables/stability_statistics.csv)
 
@@ -1756,6 +1951,7 @@ All discovered result PNGs are included in their respective sections above.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | adagrad | 3 | 93.08 | 0.18 | 92.9 | 93.26 | 93.04667 | 0.1616581 | 0.3608103 | 90.92057 | 0.9836898 | 48.18896 | 6.128358 | 3 | 3 | 0 | 92.99 |
 | rmsprop | 3 | 92.94333 | 0.1305118 | 92.82 | 93.08 | 92.22 | 0.3345146 | 0.5242283 | 89.22713 | 0.9467084 | 48.18896 | 5.883105 | 3 | 3 | 0 | 92.875 |
+| radam | 3 | 92.90333 | 0.1767295 | 92.7 | 93.02 | 92.61 | 0.2116601 | 0.4669957 | 50.55243 | 0.1407654 | 121.624 | 3.807921 | 3 | 3 | 0 | 92.86 |
 | adam | 3 | 92.83667 | 0.3292922 | 92.46 | 93.07 | 92.48667 | 0.4289911 | 0.4280176 | 49.88011 | 0.2236146 | 121.624 | 3.783419 | 3 | 3 | 0 | 92.72 |
 | nesterov | 3 | 92.81667 | 0.1171893 | 92.73 | 92.95 | 92.43 | 0.4513314 | 0.3954632 | 54.82585 | 0.1390891 | 71.33252 | 4.078135 | 3 | 3 | 0 | 92.84 |
 | momentum | 3 | 92.75333 | 0.08020806 | 92.67 | 92.83 | 92.08667 | 0.3873414 | 0.4207197 | 48.47705 | 0.5563596 | 119.1206 | 3.709715 | 3 | 3 | 0 | 92.715 |
@@ -1763,45 +1959,49 @@ All discovered result PNGs are included in their respective sections above.
 
 </details>
 
-<details><summary>test_results.csv — 18 rows</summary>
+<details><summary>test_results.csv — 21 rows</summary>
 
 [Open original CSV](results/tables/test_results.csv)
 
 | optimizer | seed | run_name | lr | training_batch_size | best_epoch | best_val_accuracy | test_loss | test_accuracy | macro_precision | macro_recall | macro_f1 | evaluation_time_sec | evaluation_time_ms_per_image | images_per_second |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| adagrad | 42 | batch_sweep_adagrad_lr0.01_bs32_ep20_seed42 | 0.01 | 32 | 16 | 93.26 | 0.400977 | 91.98 | 0.9195478 | 0.9198 | 0.9195997 | 0.6013181 | 0.06013181 | 16630.13 |
-| adagrad | 123 | stability_batch_sweep_adagrad_lr0.01_bs32_ep20_seed123 | 0.01 | 32 | 8 | 93.08 | 0.2465446 | 92.57 | 0.9253814 | 0.9257 | 0.9254452 | 0.313682 | 0.0313682 | 31879.42 |
-| adagrad | 2026 | stability_batch_sweep_adagrad_lr0.01_bs32_ep20_seed2026 | 0.01 | 32 | 20 | 92.9 | 0.4071886 | 92.07 | 0.9207454 | 0.9207 | 0.9205429 | 0.3199511 | 0.03199511 | 31254.77 |
-| rmsprop | 42 | batch_sweep_rmsprop_lr0.001_bs32_ep20_seed42 | 0.001 | 32 | 16 | 93.08 | 0.5621027 | 91.74 | 0.9172572 | 0.9174 | 0.9170265 | 0.3240199 | 0.03240199 | 30862.3 |
-| rmsprop | 123 | stability_batch_sweep_rmsprop_lr0.001_bs32_ep20_seed123 | 0.001 | 32 | 11 | 92.93 | 0.4338311 | 91.82 | 0.918376 | 0.9182 | 0.91808 | 0.3168427 | 0.03168427 | 31561.4 |
-| rmsprop | 2026 | stability_batch_sweep_rmsprop_lr0.001_bs32_ep20_seed2026 | 0.001 | 32 | 13 | 92.82 | 0.4977264 | 91.83 | 0.9183192 | 0.9183 | 0.9180002 | 0.3262634 | 0.03262634 | 30650.09 |
-| adam | 42 | adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed42 | 0.001 | 128 | 15 | 93.07 | 0.4069238 | 91.95 | 0.9196506 | 0.9195 | 0.9190393 | 0.3234331 | 0.03234331 | 30918.29 |
-| adam | 123 | stability_adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed123 | 0.001 | 128 | 11 | 92.98 | 0.3277981 | 92.35 | 0.9234564 | 0.9235 | 0.9233701 | 0.3228157 | 0.03228157 | 30977.43 |
-| adam | 2026 | stability_adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed2026 | 0.001 | 128 | 5 | 92.46 | 0.2328391 | 91.68 | 0.9168201 | 0.9168 | 0.9164268 | 0.3287495 | 0.03287495 | 30418.29 |
-| momentum | 42 | momentum_sweep_momentum_m0.95_lr0.01_bs128_ep20_seed42 | 0.01 | 128 | 7 | 92.83 | 0.2600244 | 91.5 | 0.9161802 | 0.915 | 0.9152906 | 0.3151444 | 0.03151444 | 31731.48 |
-| momentum | 123 | stability_momentum_sweep_momentum_m0.95_lr0.01_bs128_ep20_seed123 | 0.01 | 128 | 9 | 92.67 | 0.2838817 | 91.52 | 0.9163422 | 0.9152 | 0.9155418 | 0.3199231 | 0.03199231 | 31257.51 |
-| momentum | 2026 | stability_momentum_sweep_momentum_m0.95_lr0.01_bs128_ep20_seed2026 | 0.01 | 128 | 10 | 92.76 | 0.2951726 | 91.39 | 0.91349 | 0.9139 | 0.913255 | 0.3427584 | 0.03427584 | 29175.07 |
-| nesterov | 42 | batch_sweep_nesterov_lr0.01_bs64_ep20_seed42 | 0.01 | 64 | 6 | 92.77 | 0.2470325 | 92.04 | 0.9203016 | 0.9204 | 0.9201678 | 0.3150212 | 0.03150212 | 31743.89 |
-| nesterov | 123 | stability_batch_sweep_nesterov_lr0.01_bs64_ep20_seed123 | 0.01 | 64 | 20 | 92.95 | 0.4492893 | 91.45 | 0.9153681 | 0.9145 | 0.9147425 | 0.3244163 | 0.03244163 | 30824.59 |
-| nesterov | 2026 | stability_batch_sweep_nesterov_lr0.01_bs64_ep20_seed2026 | 0.01 | 64 | 18 | 92.73 | 0.4302096 | 91.89 | 0.9188281 | 0.9189 | 0.918793 | 0.3262467 | 0.03262467 | 30651.65 |
-| sgd | 42 | batch_sweep_sgd_lr0.1_bs64_ep20_seed42 | 0.1 | 64 | 20 | 92.66 | 0.5011762 | 91.51 | 0.9155678 | 0.9151 | 0.9152357 | 0.3132288 | 0.03132288 | 31925.54 |
-| sgd | 123 | stability_batch_sweep_sgd_lr0.1_bs64_ep20_seed123 | 0.1 | 64 | 15 | 92.4 | 0.3753247 | 91.69 | 0.9169501 | 0.9169 | 0.915892 | 0.3319859 | 0.03319859 | 30121.76 |
-| sgd | 2026 | stability_batch_sweep_sgd_lr0.1_bs64_ep20_seed2026 | 0.1 | 64 | 13 | 92.07 | 0.3582276 | 90.92 | 0.9099631 | 0.9092 | 0.9094372 | 0.3387649 | 0.03387649 | 29519 |
+| adagrad | 42 | batch_sweep_adagrad_lr0.01_bs32_ep20_seed42 | 0.01 | 32 | 16 | 93.26 | 0.400977 | 91.98 | 0.9195478 | 0.9198 | 0.9195997 | 0.6211434 | 0.06211434 | 16099.34 |
+| adagrad | 123 | stability_batch_sweep_adagrad_lr0.01_bs32_ep20_seed123 | 0.01 | 32 | 8 | 93.08 | 0.2465446 | 92.57 | 0.9253814 | 0.9257 | 0.9254452 | 0.3195067 | 0.03195067 | 31298.25 |
+| adagrad | 2026 | stability_batch_sweep_adagrad_lr0.01_bs32_ep20_seed2026 | 0.01 | 32 | 20 | 92.9 | 0.4071886 | 92.07 | 0.9207454 | 0.9207 | 0.9205429 | 0.3183227 | 0.03183227 | 31414.66 |
+| rmsprop | 42 | batch_sweep_rmsprop_lr0.001_bs32_ep20_seed42 | 0.001 | 32 | 16 | 93.08 | 0.5621027 | 91.74 | 0.9172572 | 0.9174 | 0.9170265 | 0.3059006 | 0.03059006 | 32690.35 |
+| rmsprop | 123 | stability_batch_sweep_rmsprop_lr0.001_bs32_ep20_seed123 | 0.001 | 32 | 11 | 92.93 | 0.4338311 | 91.82 | 0.918376 | 0.9182 | 0.91808 | 0.3133799 | 0.03133799 | 31910.15 |
+| rmsprop | 2026 | stability_batch_sweep_rmsprop_lr0.001_bs32_ep20_seed2026 | 0.001 | 32 | 13 | 92.82 | 0.4977264 | 91.83 | 0.9183192 | 0.9183 | 0.9180002 | 0.3260074 | 0.03260074 | 30674.15 |
+| adam | 42 | adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed42 | 0.001 | 128 | 15 | 93.07 | 0.4069238 | 91.95 | 0.9196506 | 0.9195 | 0.9190393 | 0.3040776 | 0.03040776 | 32886.34 |
+| adam | 123 | stability_adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed123 | 0.001 | 128 | 11 | 92.98 | 0.3277981 | 92.35 | 0.9234564 | 0.9235 | 0.9233701 | 0.3107454 | 0.03107454 | 32180.69 |
+| adam | 2026 | stability_adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed2026 | 0.001 | 128 | 5 | 92.46 | 0.2328391 | 91.68 | 0.9168201 | 0.9168 | 0.9164268 | 0.3154598 | 0.03154598 | 31699.76 |
+| radam | 42 | adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed42 | 0.001 | 128 | 9 | 92.99 | 0.3105982 | 91.89 | 0.9193881 | 0.9189 | 0.9190295 | 0.3395714 | 0.03395714 | 29448.88 |
+| radam | 123 | stability_adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed123 | 0.001 | 128 | 8 | 93.02 | 0.2916033 | 92.21 | 0.9222816 | 0.9221 | 0.9220709 | 0.322762 | 0.0322762 | 30982.58 |
+| radam | 2026 | stability_adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed2026 | 0.001 | 128 | 12 | 92.7 | 0.4223638 | 91.47 | 0.9158668 | 0.9147 | 0.9150396 | 0.310786 | 0.0310786 | 32176.48 |
+| momentum | 42 | momentum_sweep_momentum_m0.95_lr0.01_bs128_ep20_seed42 | 0.01 | 128 | 7 | 92.83 | 0.2600244 | 91.5 | 0.9161802 | 0.915 | 0.9152906 | 0.3133916 | 0.03133916 | 31908.96 |
+| momentum | 123 | stability_momentum_sweep_momentum_m0.95_lr0.01_bs128_ep20_seed123 | 0.01 | 128 | 9 | 92.67 | 0.2838817 | 91.52 | 0.9163422 | 0.9152 | 0.9155418 | 0.3008323 | 0.03008323 | 33241.11 |
+| momentum | 2026 | stability_momentum_sweep_momentum_m0.95_lr0.01_bs128_ep20_seed2026 | 0.01 | 128 | 10 | 92.76 | 0.2951726 | 91.39 | 0.91349 | 0.9139 | 0.913255 | 0.3108096 | 0.03108096 | 32174.04 |
+| nesterov | 42 | batch_sweep_nesterov_lr0.01_bs64_ep20_seed42 | 0.01 | 64 | 6 | 92.77 | 0.2470325 | 92.04 | 0.9203016 | 0.9204 | 0.9201678 | 0.3099469 | 0.03099469 | 32263.59 |
+| nesterov | 123 | stability_batch_sweep_nesterov_lr0.01_bs64_ep20_seed123 | 0.01 | 64 | 20 | 92.95 | 0.4492893 | 91.45 | 0.9153681 | 0.9145 | 0.9147425 | 0.305114 | 0.0305114 | 32774.64 |
+| nesterov | 2026 | stability_batch_sweep_nesterov_lr0.01_bs64_ep20_seed2026 | 0.01 | 64 | 18 | 92.73 | 0.4302096 | 91.89 | 0.9188281 | 0.9189 | 0.918793 | 0.3169809 | 0.03169809 | 31547.64 |
+| sgd | 42 | batch_sweep_sgd_lr0.1_bs64_ep20_seed42 | 0.1 | 64 | 20 | 92.66 | 0.5011762 | 91.51 | 0.9155678 | 0.9151 | 0.9152357 | 0.3172553 | 0.03172553 | 31520.36 |
+| sgd | 123 | stability_batch_sweep_sgd_lr0.1_bs64_ep20_seed123 | 0.1 | 64 | 15 | 92.4 | 0.3753247 | 91.69 | 0.9169501 | 0.9169 | 0.915892 | 0.3219063 | 0.03219063 | 31064.94 |
+| sgd | 2026 | stability_batch_sweep_sgd_lr0.1_bs64_ep20_seed2026 | 0.1 | 64 | 13 | 92.07 | 0.3582276 | 90.92 | 0.9099631 | 0.9092 | 0.9094372 | 0.3253638 | 0.03253638 | 30734.83 |
 
 </details>
 
-<details><summary>test_statistics.csv — 6 rows</summary>
+<details><summary>test_statistics.csv — 7 rows</summary>
 
 [Open original CSV](results/tables/test_statistics.csv)
 
 | optimizer | evaluated_runs | mean_test_accuracy | std_test_accuracy | mean_test_loss | mean_precision | mean_recall | mean_f1 | std_f1 | mean_evaluation_time | mean_time_per_image |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| adagrad | 3 | 92.20667 | 0.3178574 | 0.3515701 | 0.9218915 | 0.9220667 | 0.9218626 | 0.003138253 | 0.4116504 | 0.04116504 |
-| adam | 3 | 91.99333 | 0.3370954 | 0.3225203 | 0.9199757 | 0.9199333 | 0.9196121 | 0.003506938 | 0.3249994 | 0.03249994 |
-| rmsprop | 3 | 91.79667 | 0.04932883 | 0.4978868 | 0.9179841 | 0.9179667 | 0.9177022 | 0.0005865775 | 0.3223753 | 0.03223753 |
-| nesterov | 3 | 91.79333 | 0.3066486 | 0.3755105 | 0.9181659 | 0.9179333 | 0.9179011 | 0.002820459 | 0.3218947 | 0.03218947 |
-| momentum | 3 | 91.47 | 0.07 | 0.2796929 | 0.9153375 | 0.9147 | 0.9146958 | 0.001254101 | 0.325942 | 0.0325942 |
-| sgd | 3 | 91.37333 | 0.402782 | 0.4115762 | 0.9141603 | 0.9137333 | 0.9135216 | 0.00355243 | 0.3279932 | 0.03279932 |
+| adagrad | 3 | 92.20667 | 0.3178574 | 0.3515701 | 0.9218915 | 0.9220667 | 0.9218626 | 0.003138253 | 0.4196576 | 0.04196576 |
+| adam | 3 | 91.99333 | 0.3370954 | 0.3225203 | 0.9199757 | 0.9199333 | 0.9196121 | 0.003506938 | 0.3100943 | 0.03100943 |
+| radam | 3 | 91.85667 | 0.3711244 | 0.3415218 | 0.9191788 | 0.9185667 | 0.9187134 | 0.003526306 | 0.3243731 | 0.03243731 |
+| rmsprop | 3 | 91.79667 | 0.04932883 | 0.4978868 | 0.9179841 | 0.9179667 | 0.9177022 | 0.0005865775 | 0.315096 | 0.0315096 |
+| nesterov | 3 | 91.79333 | 0.3066486 | 0.3755105 | 0.9181659 | 0.9179333 | 0.9179011 | 0.002820459 | 0.3106806 | 0.03106806 |
+| momentum | 3 | 91.47 | 0.07 | 0.2796929 | 0.9153375 | 0.9147 | 0.9146958 | 0.001254101 | 0.3083445 | 0.03083445 |
+| sgd | 3 | 91.37333 | 0.402782 | 0.4115762 | 0.9141603 | 0.9137333 | 0.9135216 | 0.00355243 | 0.3215084 | 0.03215084 |
 
 </details>
 
@@ -2299,6 +2499,129 @@ All discovered result PNGs are included in their respective sections above.
 
 </details>
 
+<details><summary>radam_seed123_confusion.csv — 10 rows</summary>
+
+[Open original CSV](results/classification_reports/radam_seed123_confusion.csv)
+
+| Class / metric | T-shirt/top | Trouser | Pullover | Dress | Coat | Sandal | Shirt | Sneaker | Bag | Ankle boot |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| T-shirt/top | 881 | 2 | 13 | 19 | 2 | 0 | 78 | 0 | 5 | 0 |
+| Trouser | 1 | 990 | 0 | 4 | 3 | 0 | 1 | 0 | 1 | 0 |
+| Pullover | 18 | 1 | 867 | 8 | 45 | 0 | 60 | 0 | 1 | 0 |
+| Dress | 16 | 5 | 9 | 922 | 28 | 0 | 20 | 0 | 0 | 0 |
+| Coat | 2 | 0 | 32 | 13 | 891 | 0 | 60 | 0 | 2 | 0 |
+| Sandal | 0 | 0 | 0 | 0 | 0 | 983 | 0 | 15 | 0 | 2 |
+| Shirt | 98 | 1 | 50 | 22 | 54 | 0 | 769 | 0 | 6 | 0 |
+| Sneaker | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 985 | 0 | 11 |
+| Bag | 3 | 2 | 1 | 3 | 1 | 2 | 2 | 3 | 983 | 0 |
+| Ankle boot | 0 | 0 | 1 | 0 | 0 | 8 | 0 | 41 | 0 | 950 |
+
+</details>
+
+<details><summary>radam_seed123_report.csv — 13 rows</summary>
+
+[Open original CSV](results/classification_reports/radam_seed123_report.csv)
+
+| Class / metric | precision | recall | f1-score | support |
+| --- | --- | --- | --- | --- |
+| T-shirt/top | 0.8645731 | 0.881 | 0.8727093 | 1000 |
+| Trouser | 0.989011 | 0.99 | 0.9895052 | 1000 |
+| Pullover | 0.8910586 | 0.867 | 0.8788647 | 1000 |
+| Dress | 0.9303734 | 0.922 | 0.9261678 | 1000 |
+| Coat | 0.8701172 | 0.891 | 0.8804348 | 1000 |
+| Sandal | 0.9859579 | 0.983 | 0.9844767 | 1000 |
+| Shirt | 0.7767677 | 0.769 | 0.7728643 | 1000 |
+| Sneaker | 0.9434866 | 0.985 | 0.9637965 | 1000 |
+| Bag | 0.9849699 | 0.983 | 0.983984 | 1000 |
+| Ankle boot | 0.9865005 | 0.95 | 0.9679063 | 1000 |
+| accuracy | 0.9221 | 0.9221 | 0.9221 | 0.9221 |
+| macro avg | 0.9222816 | 0.9221 | 0.9220709 | 10000 |
+| weighted avg | 0.9222816 | 0.9221 | 0.9220709 | 10000 |
+
+</details>
+
+<details><summary>radam_seed2026_confusion.csv — 10 rows</summary>
+
+[Open original CSV](results/classification_reports/radam_seed2026_confusion.csv)
+
+| Class / metric | T-shirt/top | Trouser | Pullover | Dress | Coat | Sandal | Shirt | Sneaker | Bag | Ankle boot |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| T-shirt/top | 871 | 0 | 15 | 8 | 1 | 2 | 98 | 0 | 4 | 1 |
+| Trouser | 2 | 983 | 2 | 9 | 3 | 0 | 1 | 0 | 0 | 0 |
+| Pullover | 25 | 1 | 872 | 7 | 28 | 0 | 67 | 0 | 0 | 0 |
+| Dress | 20 | 1 | 14 | 915 | 14 | 0 | 36 | 0 | 0 | 0 |
+| Coat | 0 | 0 | 53 | 26 | 860 | 0 | 59 | 0 | 2 | 0 |
+| Sandal | 0 | 0 | 0 | 0 | 0 | 957 | 0 | 36 | 1 | 6 |
+| Shirt | 106 | 0 | 52 | 18 | 44 | 0 | 766 | 1 | 13 | 0 |
+| Sneaker | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 988 | 0 | 10 |
+| Bag | 1 | 1 | 4 | 5 | 0 | 4 | 2 | 4 | 978 | 1 |
+| Ankle boot | 0 | 0 | 0 | 0 | 0 | 3 | 1 | 39 | 0 | 957 |
+
+</details>
+
+<details><summary>radam_seed2026_report.csv — 13 rows</summary>
+
+[Open original CSV](results/classification_reports/radam_seed2026_report.csv)
+
+| Class / metric | precision | recall | f1-score | support |
+| --- | --- | --- | --- | --- |
+| T-shirt/top | 0.8497561 | 0.871 | 0.8602469 | 1000 |
+| Trouser | 0.9969574 | 0.983 | 0.9899295 | 1000 |
+| Pullover | 0.8616601 | 0.872 | 0.8667992 | 1000 |
+| Dress | 0.9261134 | 0.915 | 0.9205231 | 1000 |
+| Coat | 0.9052632 | 0.86 | 0.8820513 | 1000 |
+| Sandal | 0.9886364 | 0.957 | 0.972561 | 1000 |
+| Shirt | 0.7436893 | 0.766 | 0.7546798 | 1000 |
+| Sneaker | 0.9250936 | 0.988 | 0.9555126 | 1000 |
+| Bag | 0.9799599 | 0.978 | 0.978979 | 1000 |
+| Ankle boot | 0.9815385 | 0.957 | 0.9691139 | 1000 |
+| accuracy | 0.9147 | 0.9147 | 0.9147 | 0.9147 |
+| macro avg | 0.9158668 | 0.9147 | 0.9150396 | 10000 |
+| weighted avg | 0.9158668 | 0.9147 | 0.9150396 | 10000 |
+
+</details>
+
+<details><summary>radam_seed42_confusion.csv — 10 rows</summary>
+
+[Open original CSV](results/classification_reports/radam_seed42_confusion.csv)
+
+| Class / metric | T-shirt/top | Trouser | Pullover | Dress | Coat | Sandal | Shirt | Sneaker | Bag | Ankle boot |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| T-shirt/top | 866 | 2 | 10 | 18 | 2 | 1 | 95 | 0 | 6 | 0 |
+| Trouser | 0 | 988 | 0 | 9 | 0 | 0 | 2 | 0 | 1 | 0 |
+| Pullover | 26 | 1 | 856 | 11 | 36 | 0 | 70 | 0 | 0 | 0 |
+| Dress | 18 | 5 | 6 | 933 | 11 | 0 | 26 | 0 | 1 | 0 |
+| Coat | 1 | 0 | 46 | 30 | 869 | 0 | 52 | 0 | 2 | 0 |
+| Sandal | 0 | 0 | 0 | 0 | 0 | 981 | 0 | 13 | 1 | 5 |
+| Shirt | 110 | 0 | 32 | 20 | 56 | 0 | 776 | 0 | 6 | 0 |
+| Sneaker | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 964 | 0 | 31 |
+| Bag | 3 | 3 | 0 | 3 | 0 | 1 | 5 | 2 | 983 | 0 |
+| Ankle boot | 0 | 0 | 0 | 0 | 0 | 6 | 1 | 20 | 0 | 973 |
+
+</details>
+
+<details><summary>radam_seed42_report.csv — 13 rows</summary>
+
+[Open original CSV](results/classification_reports/radam_seed42_report.csv)
+
+| Class / metric | precision | recall | f1-score | support |
+| --- | --- | --- | --- | --- |
+| T-shirt/top | 0.8457031 | 0.866 | 0.8557312 | 1000 |
+| Trouser | 0.988989 | 0.988 | 0.9884942 | 1000 |
+| Pullover | 0.9010526 | 0.856 | 0.8779487 | 1000 |
+| Dress | 0.9111328 | 0.933 | 0.9219368 | 1000 |
+| Coat | 0.8921971 | 0.869 | 0.8804458 | 1000 |
+| Sandal | 0.9869215 | 0.981 | 0.9839519 | 1000 |
+| Shirt | 0.7555988 | 0.776 | 0.7656635 | 1000 |
+| Sneaker | 0.964965 | 0.964 | 0.9644822 | 1000 |
+| Bag | 0.983 | 0.983 | 0.983 | 1000 |
+| Ankle boot | 0.9643211 | 0.973 | 0.9686411 | 1000 |
+| accuracy | 0.9189 | 0.9189 | 0.9189 | 0.9189 |
+| macro avg | 0.9193881 | 0.9189 | 0.9190295 | 10000 |
+| weighted avg | 0.9193881 | 0.9189 | 0.9190295 | 10000 |
+
+</details>
+
 <details><summary>rmsprop_seed123_confusion.csv — 10 rows</summary>
 
 [Open original CSV](results/classification_reports/rmsprop_seed123_confusion.csv)
@@ -2553,12 +2876,17 @@ All discovered result PNGs are included in their respective sections above.
 | adaptive_adam_lr0.001_a0.99_b10.95_b20.999_bs128_ep20_seed42 | [Config](results/histories/adaptive_adam_lr0.001_a0.99_b10.95_b20.999_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/adaptive_adam_lr0.001_a0.99_b10.95_b20.999_bs128_ep20_seed42/history.csv) | [Summary](results/histories/adaptive_adam_lr0.001_a0.99_b10.95_b20.999_bs128_ep20_seed42/summary.json) |
 | adaptive_adam_lr0.001_a0.99_b10.9_b20.9999_bs128_ep20_seed42 | [Config](results/histories/adaptive_adam_lr0.001_a0.99_b10.9_b20.9999_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/adaptive_adam_lr0.001_a0.99_b10.9_b20.9999_bs128_ep20_seed42/history.csv) | [Summary](results/histories/adaptive_adam_lr0.001_a0.99_b10.9_b20.9999_bs128_ep20_seed42/summary.json) |
 | adaptive_adam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed42 | [Config](results/histories/adaptive_adam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/adaptive_adam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed42/history.csv) | [Summary](results/histories/adaptive_adam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed42/summary.json) |
+| adaptive_radam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed42 | [Config](results/histories/adaptive_radam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/adaptive_radam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed42/history.csv) | [Summary](results/histories/adaptive_radam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed42/summary.json) |
+| adaptive_radam_lr0.001_a0.99_b10.95_b20.999_bs128_ep20_seed42 | [Config](results/histories/adaptive_radam_lr0.001_a0.99_b10.95_b20.999_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/adaptive_radam_lr0.001_a0.99_b10.95_b20.999_bs128_ep20_seed42/history.csv) | [Summary](results/histories/adaptive_radam_lr0.001_a0.99_b10.95_b20.999_bs128_ep20_seed42/summary.json) |
+| adaptive_radam_lr0.001_a0.99_b10.9_b20.9999_bs128_ep20_seed42 | [Config](results/histories/adaptive_radam_lr0.001_a0.99_b10.9_b20.9999_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/adaptive_radam_lr0.001_a0.99_b10.9_b20.9999_bs128_ep20_seed42/history.csv) | [Summary](results/histories/adaptive_radam_lr0.001_a0.99_b10.9_b20.9999_bs128_ep20_seed42/summary.json) |
+| adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed42 | [Config](results/histories/adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed42/history.csv) | [Summary](results/histories/adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed42/summary.json) |
 | adaptive_rmsprop_lr0.001_a0.999_b10.9_b20.999_bs128_ep20_seed42 | [Config](results/histories/adaptive_rmsprop_lr0.001_a0.999_b10.9_b20.999_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/adaptive_rmsprop_lr0.001_a0.999_b10.9_b20.999_bs128_ep20_seed42/history.csv) | [Summary](results/histories/adaptive_rmsprop_lr0.001_a0.999_b10.9_b20.999_bs128_ep20_seed42/summary.json) |
 | adaptive_rmsprop_lr0.001_a0.9_b10.9_b20.999_bs128_ep20_seed42 | [Config](results/histories/adaptive_rmsprop_lr0.001_a0.9_b10.9_b20.999_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/adaptive_rmsprop_lr0.001_a0.9_b10.9_b20.999_bs128_ep20_seed42/history.csv) | [Summary](results/histories/adaptive_rmsprop_lr0.001_a0.9_b10.9_b20.999_bs128_ep20_seed42/summary.json) |
 | baseline_adagrad_lr0.01_bs128_ep20_seed42 | [Config](results/histories/baseline_adagrad_lr0.01_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/baseline_adagrad_lr0.01_bs128_ep20_seed42/history.csv) | [Summary](results/histories/baseline_adagrad_lr0.01_bs128_ep20_seed42/summary.json) |
 | baseline_adam_lr0.01_bs128_ep20_seed42 | [Config](results/histories/baseline_adam_lr0.01_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/baseline_adam_lr0.01_bs128_ep20_seed42/history.csv) | [Summary](results/histories/baseline_adam_lr0.01_bs128_ep20_seed42/summary.json) |
 | baseline_momentum_lr0.01_bs128_ep20_seed42 | [Config](results/histories/baseline_momentum_lr0.01_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/baseline_momentum_lr0.01_bs128_ep20_seed42/history.csv) | [Summary](results/histories/baseline_momentum_lr0.01_bs128_ep20_seed42/summary.json) |
 | baseline_nesterov_lr0.01_bs128_ep20_seed42 | [Config](results/histories/baseline_nesterov_lr0.01_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/baseline_nesterov_lr0.01_bs128_ep20_seed42/history.csv) | [Summary](results/histories/baseline_nesterov_lr0.01_bs128_ep20_seed42/summary.json) |
+| baseline_radam_lr0.01_bs128_ep20_seed42 | [Config](results/histories/baseline_radam_lr0.01_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/baseline_radam_lr0.01_bs128_ep20_seed42/history.csv) | [Summary](results/histories/baseline_radam_lr0.01_bs128_ep20_seed42/summary.json) |
 | baseline_rmsprop_lr0.01_bs128_ep20_seed42 | [Config](results/histories/baseline_rmsprop_lr0.01_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/baseline_rmsprop_lr0.01_bs128_ep20_seed42/history.csv) | [Summary](results/histories/baseline_rmsprop_lr0.01_bs128_ep20_seed42/summary.json) |
 | baseline_sgd_lr0.01_bs128_ep20_seed42 | [Config](results/histories/baseline_sgd_lr0.01_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/baseline_sgd_lr0.01_bs128_ep20_seed42/history.csv) | [Summary](results/histories/baseline_sgd_lr0.01_bs128_ep20_seed42/summary.json) |
 | batch_sweep_adagrad_lr0.01_bs256_ep20_seed42 | [Config](results/histories/batch_sweep_adagrad_lr0.01_bs256_ep20_seed42/config.json) | [Epoch history](results/histories/batch_sweep_adagrad_lr0.01_bs256_ep20_seed42/history.csv) | [Summary](results/histories/batch_sweep_adagrad_lr0.01_bs256_ep20_seed42/summary.json) |
@@ -2573,6 +2901,9 @@ All discovered result PNGs are included in their respective sections above.
 | batch_sweep_nesterov_lr0.01_bs256_ep20_seed42 | [Config](results/histories/batch_sweep_nesterov_lr0.01_bs256_ep20_seed42/config.json) | [Epoch history](results/histories/batch_sweep_nesterov_lr0.01_bs256_ep20_seed42/history.csv) | [Summary](results/histories/batch_sweep_nesterov_lr0.01_bs256_ep20_seed42/summary.json) |
 | batch_sweep_nesterov_lr0.01_bs32_ep20_seed42 | [Config](results/histories/batch_sweep_nesterov_lr0.01_bs32_ep20_seed42/config.json) | [Epoch history](results/histories/batch_sweep_nesterov_lr0.01_bs32_ep20_seed42/history.csv) | [Summary](results/histories/batch_sweep_nesterov_lr0.01_bs32_ep20_seed42/summary.json) |
 | batch_sweep_nesterov_lr0.01_bs64_ep20_seed42 | [Config](results/histories/batch_sweep_nesterov_lr0.01_bs64_ep20_seed42/config.json) | [Epoch history](results/histories/batch_sweep_nesterov_lr0.01_bs64_ep20_seed42/history.csv) | [Summary](results/histories/batch_sweep_nesterov_lr0.01_bs64_ep20_seed42/summary.json) |
+| batch_sweep_radam_lr0.001_bs256_ep20_seed42 | [Config](results/histories/batch_sweep_radam_lr0.001_bs256_ep20_seed42/config.json) | [Epoch history](results/histories/batch_sweep_radam_lr0.001_bs256_ep20_seed42/history.csv) | [Summary](results/histories/batch_sweep_radam_lr0.001_bs256_ep20_seed42/summary.json) |
+| batch_sweep_radam_lr0.001_bs32_ep20_seed42 | [Config](results/histories/batch_sweep_radam_lr0.001_bs32_ep20_seed42/config.json) | [Epoch history](results/histories/batch_sweep_radam_lr0.001_bs32_ep20_seed42/history.csv) | [Summary](results/histories/batch_sweep_radam_lr0.001_bs32_ep20_seed42/summary.json) |
+| batch_sweep_radam_lr0.001_bs64_ep20_seed42 | [Config](results/histories/batch_sweep_radam_lr0.001_bs64_ep20_seed42/config.json) | [Epoch history](results/histories/batch_sweep_radam_lr0.001_bs64_ep20_seed42/history.csv) | [Summary](results/histories/batch_sweep_radam_lr0.001_bs64_ep20_seed42/summary.json) |
 | batch_sweep_rmsprop_lr0.001_bs256_ep20_seed42 | [Config](results/histories/batch_sweep_rmsprop_lr0.001_bs256_ep20_seed42/config.json) | [Epoch history](results/histories/batch_sweep_rmsprop_lr0.001_bs256_ep20_seed42/history.csv) | [Summary](results/histories/batch_sweep_rmsprop_lr0.001_bs256_ep20_seed42/summary.json) |
 | batch_sweep_rmsprop_lr0.001_bs32_ep20_seed42 | [Config](results/histories/batch_sweep_rmsprop_lr0.001_bs32_ep20_seed42/config.json) | [Epoch history](results/histories/batch_sweep_rmsprop_lr0.001_bs32_ep20_seed42/history.csv) | [Summary](results/histories/batch_sweep_rmsprop_lr0.001_bs32_ep20_seed42/summary.json) |
 | batch_sweep_rmsprop_lr0.001_bs64_ep20_seed42 | [Config](results/histories/batch_sweep_rmsprop_lr0.001_bs64_ep20_seed42/config.json) | [Epoch history](results/histories/batch_sweep_rmsprop_lr0.001_bs64_ep20_seed42/history.csv) | [Summary](results/histories/batch_sweep_rmsprop_lr0.001_bs64_ep20_seed42/summary.json) |
@@ -2591,6 +2922,9 @@ All discovered result PNGs are included in their respective sections above.
 | lr_sweep_nesterov_lr0.0001_bs128_ep20_seed42 | [Config](results/histories/lr_sweep_nesterov_lr0.0001_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/lr_sweep_nesterov_lr0.0001_bs128_ep20_seed42/history.csv) | [Summary](results/histories/lr_sweep_nesterov_lr0.0001_bs128_ep20_seed42/summary.json) |
 | lr_sweep_nesterov_lr0.001_bs128_ep20_seed42 | [Config](results/histories/lr_sweep_nesterov_lr0.001_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/lr_sweep_nesterov_lr0.001_bs128_ep20_seed42/history.csv) | [Summary](results/histories/lr_sweep_nesterov_lr0.001_bs128_ep20_seed42/summary.json) |
 | lr_sweep_nesterov_lr0.1_bs128_ep20_seed42 | [Config](results/histories/lr_sweep_nesterov_lr0.1_bs128_ep20_seed42/config.json) | — | [Summary](results/histories/lr_sweep_nesterov_lr0.1_bs128_ep20_seed42/summary.json) |
+| lr_sweep_radam_lr0.0001_bs128_ep20_seed42 | [Config](results/histories/lr_sweep_radam_lr0.0001_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/lr_sweep_radam_lr0.0001_bs128_ep20_seed42/history.csv) | [Summary](results/histories/lr_sweep_radam_lr0.0001_bs128_ep20_seed42/summary.json) |
+| lr_sweep_radam_lr0.001_bs128_ep20_seed42 | [Config](results/histories/lr_sweep_radam_lr0.001_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/lr_sweep_radam_lr0.001_bs128_ep20_seed42/history.csv) | [Summary](results/histories/lr_sweep_radam_lr0.001_bs128_ep20_seed42/summary.json) |
+| lr_sweep_radam_lr0.1_bs128_ep20_seed42 | [Config](results/histories/lr_sweep_radam_lr0.1_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/lr_sweep_radam_lr0.1_bs128_ep20_seed42/history.csv) | [Summary](results/histories/lr_sweep_radam_lr0.1_bs128_ep20_seed42/summary.json) |
 | lr_sweep_rmsprop_lr0.0001_bs128_ep20_seed42 | [Config](results/histories/lr_sweep_rmsprop_lr0.0001_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/lr_sweep_rmsprop_lr0.0001_bs128_ep20_seed42/history.csv) | [Summary](results/histories/lr_sweep_rmsprop_lr0.0001_bs128_ep20_seed42/summary.json) |
 | lr_sweep_rmsprop_lr0.001_bs128_ep20_seed42 | [Config](results/histories/lr_sweep_rmsprop_lr0.001_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/lr_sweep_rmsprop_lr0.001_bs128_ep20_seed42/history.csv) | [Summary](results/histories/lr_sweep_rmsprop_lr0.001_bs128_ep20_seed42/summary.json) |
 | lr_sweep_rmsprop_lr0.1_bs128_ep20_seed42 | [Config](results/histories/lr_sweep_rmsprop_lr0.1_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/lr_sweep_rmsprop_lr0.1_bs128_ep20_seed42/history.csv) | [Summary](results/histories/lr_sweep_rmsprop_lr0.1_bs128_ep20_seed42/summary.json) |
@@ -2603,9 +2937,12 @@ All discovered result PNGs are included in their respective sections above.
 | momentum_sweep_nesterov_m0.5_lr0.01_bs128_ep20_seed42 | [Config](results/histories/momentum_sweep_nesterov_m0.5_lr0.01_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/momentum_sweep_nesterov_m0.5_lr0.01_bs128_ep20_seed42/history.csv) | [Summary](results/histories/momentum_sweep_nesterov_m0.5_lr0.01_bs128_ep20_seed42/summary.json) |
 | momentum_sweep_nesterov_m0.95_lr0.01_bs128_ep20_seed42 | [Config](results/histories/momentum_sweep_nesterov_m0.95_lr0.01_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/momentum_sweep_nesterov_m0.95_lr0.01_bs128_ep20_seed42/history.csv) | [Summary](results/histories/momentum_sweep_nesterov_m0.95_lr0.01_bs128_ep20_seed42/summary.json) |
 | momentum_sweep_nesterov_m0.99_lr0.01_bs128_ep20_seed42 | [Config](results/histories/momentum_sweep_nesterov_m0.99_lr0.01_bs128_ep20_seed42/config.json) | [Epoch history](results/histories/momentum_sweep_nesterov_m0.99_lr0.01_bs128_ep20_seed42/history.csv) | [Summary](results/histories/momentum_sweep_nesterov_m0.99_lr0.01_bs128_ep20_seed42/summary.json) |
+| pilot_radam | [Config](results/histories/pilot_radam/config.json) | [Epoch history](results/histories/pilot_radam/history.csv) | [Summary](results/histories/pilot_radam/summary.json) |
 | pilot_sgd | [Config](results/histories/pilot_sgd/config.json) | [Epoch history](results/histories/pilot_sgd/history.csv) | [Summary](results/histories/pilot_sgd/summary.json) |
 | stability_adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed123 | [Config](results/histories/stability_adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed123/config.json) | [Epoch history](results/histories/stability_adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed123/history.csv) | [Summary](results/histories/stability_adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed123/summary.json) |
 | stability_adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed2026 | [Config](results/histories/stability_adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed2026/config.json) | [Epoch history](results/histories/stability_adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed2026/history.csv) | [Summary](results/histories/stability_adaptive_adam_lr0.001_a0.99_b10.8_b20.999_bs128_ep20_seed2026/summary.json) |
+| stability_adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed123 | [Config](results/histories/stability_adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed123/config.json) | [Epoch history](results/histories/stability_adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed123/history.csv) | [Summary](results/histories/stability_adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed123/summary.json) |
+| stability_adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed2026 | [Config](results/histories/stability_adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed2026/config.json) | [Epoch history](results/histories/stability_adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed2026/history.csv) | [Summary](results/histories/stability_adaptive_radam_lr0.001_a0.99_b10.9_b20.99_bs128_ep20_seed2026/summary.json) |
 | stability_batch_sweep_adagrad_lr0.01_bs32_ep20_seed123 | [Config](results/histories/stability_batch_sweep_adagrad_lr0.01_bs32_ep20_seed123/config.json) | [Epoch history](results/histories/stability_batch_sweep_adagrad_lr0.01_bs32_ep20_seed123/history.csv) | [Summary](results/histories/stability_batch_sweep_adagrad_lr0.01_bs32_ep20_seed123/summary.json) |
 | stability_batch_sweep_adagrad_lr0.01_bs32_ep20_seed2026 | [Config](results/histories/stability_batch_sweep_adagrad_lr0.01_bs32_ep20_seed2026/config.json) | [Epoch history](results/histories/stability_batch_sweep_adagrad_lr0.01_bs32_ep20_seed2026/history.csv) | [Summary](results/histories/stability_batch_sweep_adagrad_lr0.01_bs32_ep20_seed2026/summary.json) |
 | stability_batch_sweep_nesterov_lr0.01_bs64_ep20_seed123 | [Config](results/histories/stability_batch_sweep_nesterov_lr0.01_bs64_ep20_seed123/config.json) | [Epoch history](results/histories/stability_batch_sweep_nesterov_lr0.01_bs64_ep20_seed123/history.csv) | [Summary](results/histories/stability_batch_sweep_nesterov_lr0.01_bs64_ep20_seed123/summary.json) |

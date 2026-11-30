@@ -93,4 +93,9 @@ if __name__ == "__main__":
         "adam_beta2.png"
     )
 
+    radam = results[results["optimizer"] == "radam"]
+    if not radam.empty:
+        plot_parameter(radam[radam["beta2"] == 0.999], "beta1", "Effect of Beta1 on RAdam", "radam_beta1.png")
+        plot_parameter(radam[radam["beta1"] == 0.9], "beta2", "Effect of Beta2 on RAdam", "radam_beta2.png")
+
     print("Adaptive optimizer figures generated.")

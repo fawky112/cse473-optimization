@@ -7,7 +7,8 @@ OPTIMIZER_NAMES = [
     "nesterov",
     "adagrad",
     "rmsprop",
-    "adam"
+    "adam",
+    "radam"
 ]
 
 
@@ -71,6 +72,16 @@ def get_optimizer(
             lr=lr,
             betas=betas,
             eps=1e-8
+        )
+
+    elif name == "radam":
+
+        return optim.RAdam(
+            params,
+            lr=lr,
+            betas=betas,
+            eps=1e-8,
+            weight_decay=0
         )
 
     raise ValueError(f"Unknown optimizer: {name}")

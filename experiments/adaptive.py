@@ -50,6 +50,16 @@ def run_adaptive_experiment():
             ("adam", default_alpha, default_beta1, beta2)
         )
 
+    for beta1 in adaptive["beta1_values"]:
+        experiments.append(
+            ("radam", default_alpha, beta1, default_beta2)
+        )
+
+    for beta2 in adaptive["beta2_values"]:
+        experiments.append(
+            ("radam", default_alpha, default_beta1, beta2)
+        )
+
     experiments = list(dict.fromkeys(experiments))
 
     summaries = []
